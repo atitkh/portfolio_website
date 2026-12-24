@@ -13,6 +13,15 @@ const ROOM_BYTES = 6121680; // for the loading bar when the server sends no leng
 const PLAYER_FILE = "274d371011698274.glb"; // player_ak_anim.glb
 const LIGHTING_FILE = "2d4b9a7f596eb50a.env"; // Studio_Softbox_2Umbrellas
 
+// The room file has 50 frames. Entries beyond that hang halfway between two of
+// them: 14 spots with the usual spacing first, then 9 tighter ones (73 in all).
+const EXTRA_FRAME_SPOTS = [
+    [15, 14], [14, 13], [13, 12], [25, 24], [24, 23], [23, 22], [22, 21],
+    [46, 45], [45, 44], [44, 43], [34, 35], [35, 36], [47, 48], [48, 49],
+    [17, 18], [18, 19], [19, 20], [26, 27], [27, 28], [28, 29], [29, 30],
+    [30, 31], [33, 32],
+];
+
 class MainScene extends Component {
     constructor(props) {
         super(props);
@@ -254,7 +263,36 @@ class MainScene extends Component {
         });
     }
 
+    // Copies whole frames (picture, border and their container) for entries that
+    // do not fit on the frames of the room file.
+    addExtraFrames(entryCount) {
+        const pad = (number) => number.toString().padStart(3, "0");
+        const container = (number) => this.scene.getTransformNodeByName(`Container.${pad(number)}`);
+        const roomFrames = this.sceneModelMeshes.filter((mesh) => mesh.name.startsWith("Frame.")).length;
+
+        EXTRA_FRAME_SPOTS.slice(0, Math.max(0, entryCount - roomFrames)).forEach(([before, after], i) => {
+            const source = container(before);
+            const neighbour = container(after);
+            if (!source || !neighbour) return;
+            const number = pad(roomFrames + i);
+            const copy = source.clone(`Container.${number}`, source.parent);
+            copy.position = BABYLON.Vector3.Center(source.position, neighbour.position);
+            copy.getChildMeshes().forEach((mesh) => {
+                const kind = mesh.name.split(".").at(-2); // clones are named "<parent>.Frame.012"
+                mesh.name = `${kind}.${number}`;
+                this.sceneModelMeshes.push(mesh);
+            });
+        });
+
+        if (entryCount > roomFrames + EXTRA_FRAME_SPOTS.length) {
+            console.warn(`VR gallery: ${entryCount - roomFrames - EXTRA_FRAME_SPOTS.length} entries have no frame`);
+        }
+    }
+
     async setupEnvironment() {
+        const portfolioData = await this.getPortfolioData();
+        this.addExtraFrames(portfolioData?.length || 0);
+
         var totalLoadablePortfolio = 0;
         var totalLoadedPortfolio = 0;
         let portfolioProgress = 0;
@@ -304,8 +342,6 @@ class MainScene extends Component {
             }
         });
 
-        // get portfolio data
-        const portfolioData = await this.getPortfolioData();
         if (portfolioData) {
             portfolioData.forEach((item, index) => {
                 const paddedIndex = index.toString().padStart(3, "0");
