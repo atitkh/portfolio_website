@@ -3,7 +3,6 @@ import React, { useEffect, useState } from 'react';
 import { GitHub, LinkedIn, Language } from "@mui/icons-material";
 import { Button, Tooltip } from '@mantine/core';
 import { LoadingScreen } from '../components';
-import { redirect } from 'react-router-dom';
 
 const DataContext = React.createContext();
 
@@ -33,7 +32,7 @@ const MainLayout = ({ children }) => {
 
     return (
         // set page title
-        document.title = mainTitle + ' | Portfolio Website',
+        mainTitle && (document.title = mainTitle + ' | Portfolio Website'),
 
         loading ? <LoadingScreen /> :
             <div>

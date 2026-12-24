@@ -35,8 +35,12 @@ function Home() {
         setPortfolio(allPortfolioData.data.portfolio);
 
         if (id && allPortfolioData.data.portfolio) {
-            handleOpenModal(allPortfolioData.data.portfolio[id]);
-            // console.warn(id);
+            // by id, not by position: the two differ once an entry is removed
+            const item = allPortfolioData.data.portfolio.find((entry) => String(entry.id) === id);
+            if (item) {
+                handleOpenModal(item);
+                document.title = `${item.title} | ${allPortfolioData.data.title}`;
+            }
         }
 
         setLoading(false);

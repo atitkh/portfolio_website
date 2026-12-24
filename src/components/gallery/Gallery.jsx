@@ -12,7 +12,7 @@ function Gallery({ key, image, win, video, title, description, projectLink, cate
             <div className='gallery_container' style={{ cursor: 'pointer' }}>
                 <div className='gallery_item'>
                     <div className='gallery_item_image'>
-                        <img src={video ? video : image} alt='gallery' key={key} />
+                        <img loading='lazy' decoding='async' src={video ? video : image} alt={title} key={key} />
                     </div>
                     {win &&
                         <div className="gallery_item_winner">

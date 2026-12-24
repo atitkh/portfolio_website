@@ -1,10 +1,12 @@
 import { ActionIcon, Badge, Button, Group, Image, Modal, ScrollArea, Stack, Text, useMantineTheme } from '@mantine/core';
 import { IconArticle, IconAugmentedReality, IconExternalLink, IconX } from '@tabler/icons-react';
-import React, { useState } from 'react'
-import { SnapAR } from '../../pages';
+import React, { Suspense, useState } from 'react'
+import { lazyPage } from '../../utils/lazyPage';
 import { GitHub } from '@mui/icons-material';
 import { useMediaQuery } from '@mantine/hooks';
 import { IconPaperclip, IconFileTypePdf, IconBrandYoutube } from '@tabler/icons-react';
+
+const SnapAR = lazyPage(() => import('../../pages/snap/SnapAR'));
 
 function GalleryModal({ key, item, lensID, opened, onClose, image, video, title, date, citations, description, categories, projectLink }) {
     const theme = useMantineTheme();
@@ -108,9 +110,9 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
 
                     {/* start AR if lens id is present and button is clicked */}
                     {lensID && startAR && (
-                        <>
+                        <Suspense fallback={null}>
                             <SnapAR lensID={lensID} opened={opened} startAR={startAR} handleSessionExport={handleSession} />
-                        </>
+                        </Suspense>
                     )}
                 </div>
 

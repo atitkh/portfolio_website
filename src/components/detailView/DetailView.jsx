@@ -7,9 +7,12 @@ import './DetailView.css'
 import axios from 'axios';
 import { useParams } from 'react-router-dom';
 import LoadingScreen from '../loadingScreen/LoadingScreen';
+import { DataContext } from '../../layout/main';
 
 function DetailView() {
         const { id } = useParams();
+        const { allPortfolioData } = React.useContext(DataContext);
+        const project = allPortfolioData?.data?.portfolio?.find((entry) => String(entry.id) === id);
         const [markdown, setMarkdown] = useState('');
         const [loading, setLoading] = useState(true);
 
@@ -46,7 +49,7 @@ function DetailView() {
         }
         else {
                 return (
-                        document.title = 'Read More | Portfolio Website',
+                        document.title = `${project?.title || 'Read More'} | ${allPortfolioData?.data?.title || 'Portfolio Website'}`,
 
                         <div className='detail'>
                                 <div className='detail_body'>

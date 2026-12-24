@@ -1,8 +1,7 @@
 import React, { Component } from "react";
 import * as BABYLON from "@babylonjs/core";
-import "@babylonjs/loaders";
+import "@babylonjs/loaders/glTF";
 import { CharacterController } from "babylonjs-charactercontroller";
-import { Inspector } from "@babylonjs/inspector";
 import axios from "axios";
 import { joystickController } from "./joystickController";
 import { AdvancedDynamicTexture, TextBlock } from "@babylonjs/gui";
@@ -185,7 +184,6 @@ class MainScene extends Component {
         this.mapCamera.minZ = 142;
         this.mapCamera.fov = 0.3;
 
-        // Inspector.Show(this.scene, { embedMode: false });
 
         return scene;
     }
