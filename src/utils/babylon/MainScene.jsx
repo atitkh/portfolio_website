@@ -4,23 +4,14 @@ import "@babylonjs/loaders/glTF";
 import { CharacterController } from "babylonjs-charactercontroller";
 import axios from "axios";
 import { joystickController } from "./joystickController";
-import { AdvancedDynamicTexture, TextBlock } from "@babylonjs/gui";
+import { AdvancedDynamicTexture } from "@babylonjs/gui";
+import { planGallery } from "./galleryPlan";
+import { GalleryRoom } from "./galleryRoom";
 
 // Served by our own API and named by content: a changed file gets a new name.
 const MEDIA_URL = "https://api.atitkharel.com.np/portfolio/atit/media/";
-const ROOM_FILE = "ff2ddf410e4040c1.glb"; // gallery.glb
-const ROOM_BYTES = 6121680; // for the loading bar when the server sends no length
 const PLAYER_FILE = "274d371011698274.glb"; // player_ak_anim.glb
 const LIGHTING_FILE = "2d4b9a7f596eb50a.env"; // Studio_Softbox_2Umbrellas
-
-// The room file has 50 frames. Entries beyond that hang halfway between two of
-// them: 14 spots with the usual spacing first, then 9 tighter ones (73 in all).
-const EXTRA_FRAME_SPOTS = [
-    [15, 14], [14, 13], [13, 12], [25, 24], [24, 23], [23, 22], [22, 21],
-    [46, 45], [45, 44], [44, 43], [34, 35], [35, 36], [47, 48], [48, 49],
-    [17, 18], [18, 19], [19, 20], [26, 27], [27, 28], [28, 29], [29, 30],
-    [30, 31], [33, 32],
-];
 
 class MainScene extends Component {
     constructor(props) {
@@ -36,7 +27,7 @@ class MainScene extends Component {
         this.characterController = null;
 
         // model/meshes
-        this.sceneModelMeshes = null;
+        this.room = null;
         this.player = null;
         this.loadingPercent = 0;
         this.progressMap = {};
@@ -44,11 +35,7 @@ class MainScene extends Component {
 
         this.settings = {
             instructionMode: 1,
-            enableGlow: false,
         }
-
-        this.spotLight = null;
-        this.spotLightPos = new BABYLON.Vector3(3.85, 4.05, -0.40);
 
         //joy stick
         this.UI = null;
@@ -70,7 +57,6 @@ class MainScene extends Component {
         this.scene = this.createScene();
 
         //initialize loader and models
-        this.loadingProgress("roomMeshes", 0);
         this.loadingProgress("playerModel", 0);
         this.loadingProgress("portfolioData", 0);
         await this.loadModels();
@@ -105,10 +91,9 @@ class MainScene extends Component {
         });
 
         this.canvasRef.current.focus();
+        if (window.location.hostname === 'localhost') window.__gallery = this; // for checks on a local build
 
-        window.addEventListener("resize", () => {
-            this.engine.resize();
-        });
+        window.addEventListener("resize", this.onResize);
 
         Promise.all(this.promiseArray).then(() => {
             this.scene.executeWhenReady(() => {
@@ -119,9 +104,6 @@ class MainScene extends Component {
                         this.showInstructions();
                         this.characterController.pauseAnim();
                         this.characterController.stop();
-                    }
-                    else {
-                        this.showWallInstructions();
                     }
                 }, 1000);
             });
@@ -145,6 +127,8 @@ class MainScene extends Component {
     }
 
     componentWillUnmount() {
+        this.room?.dispose();
+        window.removeEventListener("resize", this.onResize);
         this.engine.stopRenderLoop();
         this.engine.dispose();
     }
@@ -187,39 +171,31 @@ class MainScene extends Component {
         scene.collisionsEnabled = true;
 
         // minimap camera
-        this.mapCamera = new BABYLON.ArcRotateCamera("MapCamera", 0, 0, 150, BABYLON.Vector3.Zero(), scene);
+        this.mapCamera = new BABYLON.ArcRotateCamera("MapCamera", -Math.PI / 2, 0, 150, BABYLON.Vector3.Zero(), scene); // north is up
         this.mapCamera.layerMask = 2;
-        this.mapCamera.viewport = new BABYLON.Viewport(0, 0, (2) / (this.canvasRef.current.width / 100) / 1.2, (2) / (this.canvasRef.current.height / 100) / 1.2);
-        this.mapCamera.minZ = 142;
-        this.mapCamera.fov = 0.3;
+        this.placeMap();
+        this.mapCamera.fov = 0.42;
 
 
         return scene;
     }
 
+    // Bottom left; on touch screens top right, clear of the joystick.
+    placeMap() {
+        const { clientWidth, clientHeight } = this.canvasRef.current;
+        const touch = window.matchMedia("(pointer: coarse)").matches;
+        const side = touch ? 110 : 166;
+        const [w, h] = [side / clientWidth, side / clientHeight];
+        this.mapCamera.viewport = touch ? new BABYLON.Viewport(1 - w, 1 - h, w, h) : new BABYLON.Viewport(0, 0, w, h);
+    }
+
+    onResize = () => {
+        this.engine.resize();
+        this.placeMap();
+    }
+
     async loadModels() {
         BABYLON.SceneLoader.ShowLoadingScreen = false;
-
-        // load room model
-        this.promiseArray.push(await BABYLON.SceneLoader.ImportMeshAsync("", MEDIA_URL, ROOM_FILE, this.scene, (evt) => {
-            // onProgress
-            var loadedPercent = 0;
-            if (evt.lengthComputable) {
-                loadedPercent = (evt.loaded * 100 / evt.total).toFixed();
-            } else {
-                // var dlCount = evt.loaded / (1024 * 1024);
-                // loadedPercent = Math.floor(dlCount * 100.0) / 100.0;
-                // custom value for now
-                var dlCount = evt.loaded / ROOM_BYTES;
-                loadedPercent = Math.floor(dlCount * 100.0);
-            }
-            this.loadingProgress("roomMeshes", loadedPercent);
-        }).then((result) => {
-            this.sceneModelMeshes = result.meshes;
-            if (this.settings.enableGlow) {
-                this.addGlow();
-            }
-        }));
 
         // load player model
         this.promiseArray.push(await BABYLON.SceneLoader.ImportMeshAsync("", MEDIA_URL, PLAYER_FILE, this.scene, (evt) => {
@@ -248,222 +224,16 @@ class MainScene extends Component {
         }));
     }
 
-    addGlow() {
-        var glow = new BABYLON.GlowLayer("glow", this.scene, {
-            mainTextureSamples: 4
-        });
-        //  only include meshes with name starting with frame
-        let frameMeshes = this.sceneModelMeshes.filter((mesh) => {
-            return mesh.name.startsWith("Cube.");
-        });
-        frameMeshes.forEach((mesh) => {
-            mesh.material.emissiveColor = BABYLON.Color3.White();
-            mesh.scaling.y += 0.01;
-            mesh.scaling.z += 0.01;
-        });
-    }
-
-    // Copies whole frames (picture, border and their container) for entries that
-    // do not fit on the frames of the room file.
-    addExtraFrames(entryCount) {
-        const pad = (number) => number.toString().padStart(3, "0");
-        const container = (number) => this.scene.getTransformNodeByName(`Container.${pad(number)}`);
-        const roomFrames = this.sceneModelMeshes.filter((mesh) => mesh.name.startsWith("Frame.")).length;
-
-        EXTRA_FRAME_SPOTS.slice(0, Math.max(0, entryCount - roomFrames)).forEach(([before, after], i) => {
-            const source = container(before);
-            const neighbour = container(after);
-            if (!source || !neighbour) return;
-            const number = pad(roomFrames + i);
-            const copy = source.clone(`Container.${number}`, source.parent);
-            copy.position = BABYLON.Vector3.Center(source.position, neighbour.position);
-            copy.getChildMeshes().forEach((mesh) => {
-                const kind = mesh.name.split(".").at(-2); // clones are named "<parent>.Frame.012"
-                mesh.name = `${kind}.${number}`;
-                this.sceneModelMeshes.push(mesh);
-            });
-        });
-
-        if (entryCount > roomFrames + EXTRA_FRAME_SPOTS.length) {
-            console.warn(`VR gallery: ${entryCount - roomFrames - EXTRA_FRAME_SPOTS.length} entries have no frame`);
-        }
-    }
-
     async setupEnvironment() {
-        const portfolioData = await this.getPortfolioData();
-        this.addExtraFrames(portfolioData?.length || 0);
+        const data = await this.getPortfolioData();
+        // The signs are drawn on canvases, which do not wait for a web font
+        if (document.fonts) await Promise.race([document.fonts.load("600 40px Italiana"), new Promise((done) => setTimeout(done, 1500))]).catch(() => { });
 
-        var totalLoadablePortfolio = 0;
-        var totalLoadedPortfolio = 0;
-        let portfolioProgress = 0;
-
-        // default portfolio mat and texture
-        let defaultTexture = new BABYLON.Texture(
-            "./textures/comingsoon-min.jpg",
-            this.scene
-        );
-
-        let defaultMaterial = new BABYLON.PBRMaterial("defaultMaterial", this.scene);
-        defaultMaterial.metallic = 0;
-        defaultMaterial.roughness = 1;
-        defaultMaterial.backFaceCulling = false;
-        defaultMaterial.albedoTexture = defaultTexture;
-
-        // default nametag mat and texture
-        let defaultNametagMaterial = new BABYLON.PBRMaterial("defaultNametagMaterial", this.scene);
-        defaultNametagMaterial.metallic = 0;
-        defaultNametagMaterial.roughness = 1;
-        defaultNametagMaterial.backFaceCulling = false;
-        defaultNametagMaterial.albedoColor = new BABYLON.Color3(1, 1, 1);
-
-        let defaultNametagMesh = BABYLON.MeshBuilder.CreateBox(
-            "defaultNametagMesh",
-            { width: 1.2, height: 0.25 },
-            this.scene
-        );
-        defaultNametagMesh.isVisible = false;
-        defaultNametagMesh.material = defaultNametagMaterial;
-
-        this.sceneModelMeshes.forEach((mesh) => {
-            mesh.checkCollisions = true;
-            mesh.collisionRetryCount = 4;
-
-            if (mesh.name.startsWith("Frame")) {
-                totalLoadablePortfolio++;
-                mesh.material = defaultMaterial;
-            }
-
-            if (mesh.name === "Glass") {
-                mesh.material.albedoTexture = new BABYLON.Texture(
-                    "./textures/transparent.png",
-                    this.scene
-                );
-                mesh.material.transparencyMode = BABYLON.PBRMaterial.PBRMATERIAL_ALPHABLEND;
-            }
+        this.room = new GalleryRoom(this.scene, planGallery(data), {
+            onOpen: (item) => this.props.handleOpenGModal(item),
+            isMobile: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent),
         });
-
-        if (portfolioData) {
-            portfolioData.forEach((item, index) => {
-                const paddedIndex = index.toString().padStart(3, "0");
-                const meshName = `Frame.${paddedIndex}`;
-                const mesh = this.scene.getMeshByName(meshName);
-                if (mesh) {
-                    // action
-                    mesh.actionManager = new BABYLON.ActionManager(this.scene);
-                    // click
-                    mesh.actionManager.registerAction(
-                        new BABYLON.ExecuteCodeAction(
-                            BABYLON.ActionManager.OnPickTrigger,
-                            () => {
-                                this.props.handleOpenGModal(item);
-                            }
-                        )
-                    );
-                    //hover in
-                    mesh.actionManager.registerAction(
-                        new BABYLON.ExecuteCodeAction(
-                            BABYLON.ActionManager.OnPointerOverTrigger,
-                            () => {
-                                mesh.scaling.x -= 0.01;
-                                mesh.scaling.z -= 0.01;
-                            }
-                        ),
-                    );
-
-                    //hover out
-                    mesh.actionManager.registerAction(
-                        new BABYLON.ExecuteCodeAction(
-                            BABYLON.ActionManager.OnPointerOutTrigger,
-                            () => {
-                                mesh.scaling.x += 0.01;
-                                mesh.scaling.z += 0.01;
-                            }
-                        ),
-                    );
-
-                    // image
-                    const texture = new BABYLON.Texture(
-                        item.image,
-                        this.scene,
-                        '',
-                        true,
-                        '',
-                        () => {
-                            totalLoadedPortfolio++;
-                            portfolioProgress = (totalLoadedPortfolio * 100 / totalLoadablePortfolio).toFixed();
-                            this.loadingProgress("portfolioData", portfolioProgress);
-                        },
-                        () => {
-                            // onError
-                            console.log(`Error loading texture for ${item.title}`);
-                        }
-                    );
-
-                    // for transparent textures
-                    if (!this.settings.enableGlow) {
-                        texture.getAlphaFromRGB = true;
-                        texture.hasAlpha = true;
-                    }
-
-                    // title
-                    const titleMesh = BABYLON.MeshBuilder.CreatePlane(
-                        "titleMesh" + meshName,
-                        { width: 1.2, height: 0.25 },
-                        this.scene
-                    );
-                    titleMesh.parent = mesh.parent;
-                    titleMesh.position = new BABYLON.Vector3(0.08, -1.1, 0);
-                    titleMesh.rotation = new BABYLON.Vector3(0, Math.PI / 2, 0);
-
-                    const titleTexture = AdvancedDynamicTexture.CreateForMesh(titleMesh, 500, 100, false);
-                    titleTexture.name = 'titleTexture';
-                    const titleText = new TextBlock('titleText', item.title);
-                    titleText.color = "black";
-                    titleText.fontSize = 35;
-                    titleText.textWrapping = true;
-                    titleText.textHorizontalAlignment = TextBlock.HORIZONTAL_ALIGNMENT_CENTER;
-                    titleText.textVerticalAlignment = TextBlock.VERTICAL_ALIGNMENT_CENTER;
-                    titleText.resizeToFit = true;
-                    titleTexture.addControl(titleText);
-
-                    // material
-                    const material = new BABYLON.PBRMaterial(
-                        "material" + meshName,
-                        this.scene
-                    );
-                    // material.diffuseTexture = texture;
-                    material.albedoTexture = texture;
-                    material.metallic = 0;
-                    material.roughness = 1;
-                    material.backFaceCulling = false;
-                    mesh.material = material;
-                    mesh.checkCollisions = true;
-
-                    // nametag box
-                    const nametagMesh = defaultNametagMesh.clone("nameTag." + meshName);
-                    nametagMesh.isVisible = true;
-                    nametagMesh.parent = mesh.parent;
-                    nametagMesh.position = new BABYLON.Vector3(0, -1.1, 0);
-                    nametagMesh.rotation = new BABYLON.Vector3(0, Math.PI / 2, 0);
-                    nametagMesh.scaling = new BABYLON.Vector3(1, 1, 0.08);
-
-                    // var spotLight = new BABYLON.SpotLight(
-                    //     "spotLight" + index,
-                    //     this.spotLightPos,
-                    //     new BABYLON.Vector3(-0.6, -0.75, 0.1),
-                    //     Math.PI / 3,
-                    //     2,
-                    //     this.scene
-                    // );
-
-                    // // lighting
-                    // spotLight.parent = mesh.parent;
-                    // spotLight.position = this.spotLightPos;
-                    // spotLight.intensity = 10;
-                    // spotLight.includedOnlyMeshes = [mesh, this.sceneModelMeshes[0]];
-                }
-            })
-        }
+        await this.room.load((percent) => this.loadingProgress("portfolioData", percent));
     }
 
     createUI() {
@@ -631,7 +401,7 @@ class MainScene extends Component {
             //     sm.ambientColor = new BABYLON.Color3(1, 1, 1);
             // }
 
-            this.player.position = new BABYLON.Vector3(19, 3, 40);
+            this.player.position = this.room.spawn;
             this.player.checkCollisions = true;
             this.player.ellipsoid = new BABYLON.Vector3(0.5, 1, 0.5);
             this.player.ellipsoidOffset = new BABYLON.Vector3(0, 1, 0);
@@ -640,9 +410,8 @@ class MainScene extends Component {
             });
 
             //rotate the camera behind the player
-            this.player.rotation.y = Math.PI * 1.5;
-            // var alpha = (Math.PI / 2 - this.player.rotation.y);
-            var alpha = 0;
+            this.player.rotation.y = Math.PI; // the model's back is to the camera, looking north into the gallery
+            var alpha = -Math.PI / 2;
             var beta = Math.PI / 1.8;
             var target = new BABYLON.Vector3(this.player.position.x, this.player.position.y + 3.5, this.player.position.z);
 
@@ -699,7 +468,8 @@ class MainScene extends Component {
             this.characterController.setSlopeLimit(30, 60);
             // this.characterController.setGravity(this.scene.gravity.y);
             this.characterController.setJumpSpeed(4);  //default 6 m/s
-            this.characterController.setWalkSpeed(4); //default 3 m/s
+            this.characterController.setWalkSpeed(5.5); //default 3 m/s
+            this.characterController.setRunSpeed(11);
             // this.characterController.setRightFastSpeed(10); //default 3 m/s
             // this.characterController.setLeftFastSpeed(10); //default 3 m/s
             // this.characterController.setBackFastSpeed(10); //default 3 m/s
@@ -838,37 +608,14 @@ class MainScene extends Component {
         });
     }
 
-    showWallInstructions() {
-        //rotate the camera behind the player
-        this.player.rotation.y = Math.PI / 2;
-        // var alpha = (Math.PI / 2 - this.player.rotation.y);
-        this.mainCamera.alpha = Math.PI;
-        this.mainCamera.beta = Math.PI / 2;
-
-        // instruction panel mesh
-        let instructionPanel = BABYLON.MeshBuilder.CreatePlane("instructionPanel", { width: 6, height: 5 }, this.scene);
-        // instructionPanel.parent = this.player;
-        instructionPanel.position = new BABYLON.Vector3(28, 5, 40);
-        instructionPanel.rotation = new BABYLON.Vector3(0, Math.PI / 2, 0);
-
-        let instructionMaterial = new BABYLON.PBRMaterial("instructionMaterial", this.scene);
-        instructionMaterial.metallic = 0;
-        instructionMaterial.roughness = 1;
-        instructionMaterial.backFaceCulling = false;
-        instructionMaterial.albedoTexture = new BABYLON.Texture(
-            "./textures/instruction/InstructionsPanel.png",
-            this.scene
-        );
-        instructionPanel.material = instructionMaterial;
-    }
-
     async getPortfolioData() {
         const result = await axios.get('https://api.atitkharel.com.np/portfolio/atit/full');
         // const result = { data: null };
         // result.data = require("./atit.json");
         this.mainTitle = result.data.title;
         this.props.setPageTitle(this.mainTitle);
-        return (result.data.portfolio);
+        // Awards and the featured list are missing when the API runs without its database
+        return { portfolio: result.data.portfolio || [], awards: result.data.awards || [], featured: result.data.featured || [] };
     }
 
     render() {
