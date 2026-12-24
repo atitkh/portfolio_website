@@ -157,7 +157,7 @@ function Home() {
                     ))}
                 </div>
                 {awards.length > 0 && (currentCategory === 'All' || currentCategory === 'Awards') &&
-                    <Awards awards={awards} entries={portfolioData} onOpen={handleOpenModal} />
+                    <Awards awards={awards} entries={portfolioData} onOpen={handleOpenModal} heading={currentCategory === 'All'} />
                 }
             </div>
         );

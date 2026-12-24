@@ -6,10 +6,11 @@ import { IconCertificate, IconTrophy } from '@tabler/icons-react';
 const PLACES = [{ label: '1st', color: '#D99A00' }, { label: '2nd', color: '#8C8C8C' }, { label: '3rd', color: '#8a5521' }];
 
 // Awards from the API, newest first. One that belongs to an entry on the site opens that entry.
-function Awards({ awards, entries, onOpen }) {
+// The heading is left out when the picked category already says Awards.
+function Awards({ awards, entries, onOpen, heading }) {
     return (
         <section className='awards' aria-label='Awards'>
-            <h2 className='awards_title'>Awards</h2>
+            {heading && <h2 className='awards_title'>Awards</h2>}
             <ul className='awards_list'>
                 {awards.map((award) => {
                     const entry = award.entry === null ? null : entries.find((item) => item.id === award.entry);
