@@ -208,6 +208,14 @@ export class GalleryRoom {
         return c;
     }
 
+    // An unseen box that takes the pointer, so nothing behind it can be clicked.
+    blocker(mesh) {
+        mesh.isVisible = true;
+        mesh.visibility = 0;
+        mesh.isPickable = true;
+        mesh.layerMask = MAIN;
+    }
+
     /* ---------- rooms ---------- */
 
     room(room) {
@@ -266,7 +274,8 @@ export class GalleryRoom {
             const block = (from, to, bottom, top) => {
                 const p = Vector3.TransformCoordinates(new Vector3((from + to) / 2 - length / 2, 0, 0.1), m);
                 const flat = side === "N" || side === "S";
-                this.collider(p.x, p.z, flat ? to - from : 0.5, flat ? 0.5 : to - from, top - bottom, 0, bottom);
+                const wall = this.collider(p.x, p.z, flat ? to - from : 0.5, flat ? 0.5 : to - from, top - bottom, 0, bottom);
+                this.blocker(wall);
             };
             if (door) {
                 piece(0, gap[0], 0, height);
@@ -374,6 +383,9 @@ export class GalleryRoom {
             b.leaf.quad([[-0.09, 0, 0], [0, -0.2, 0], [0.09, 0, 0], [0, 0.2, 0]], [q * Math.cos(t), u, q * Math.sin(t)], Matrix.Identity().multiply(m));
         }
         this.collider(0, 0, 3.2, 3.2, 3);
+        const trunk = this.collider(0, 0, 0.3, 0.3, 3.6);
+        trunk.checkCollisions = false;
+        this.blocker(trunk);
     }
 
     /* ---------- displays ---------- */
