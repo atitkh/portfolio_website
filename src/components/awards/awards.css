@@ -1,0 +1,104 @@
+.awards {
+    width: 80%;
+    max-width: 900px;
+    margin: 2rem auto;
+}
+
+.awards_title {
+    font-family: 'Italiana';
+    font-weight: 600;
+    font-size: 30px;
+    text-transform: uppercase;
+    text-align: center;
+    color: black;
+    margin: 0 0 1rem;
+}
+
+.awards_list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.awards_item {
+    display: grid;
+    grid-template-columns: 4rem 3.5rem 1fr auto;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.9rem 0;
+    border-bottom: 1px solid rgb(225, 225, 225);
+}
+
+.awards_year {
+    font-family: 'Italiana';
+    font-weight: 600;
+    font-size: 24px;
+    color: rgb(90, 90, 90);
+}
+
+.awards_icon {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    color: rgb(90, 90, 90);
+}
+
+.awards_place {
+    font-size: 12px;
+    line-height: 1;
+}
+
+.awards_text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.awards_name {
+    font-size: 18px;
+    font-weight: 600;
+    color: black;
+}
+
+.awards_issuer {
+    font-size: 14px;
+    color: rgb(90, 90, 90);
+}
+
+.awards_link {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    font-size: 14px;
+    color: black;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+.awards_link:hover {
+    color: rgb(114, 114, 114);
+}
+
+.awards_entry {
+    text-align: right;
+}
+
+@media (max-width: 700px) {
+    .awards {
+        width: 88%;
+    }
+
+    .awards_item {
+        grid-template-columns: 3.2rem 2.8rem 1fr;
+        gap: 0.5rem;
+    }
+
+    .awards_entry {
+        grid-column: 3;
+        text-align: left;
+    }
+}

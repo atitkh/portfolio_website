@@ -65,7 +65,9 @@
     overflow: hidden;
     position: relative;
     padding: 0 2rem;
-    /* width: 100%; */
+    /* never wider than the page: the list inside scrolls instead */
+    max-width: 100%;
+    box-sizing: border-box;
     height: auto;
     margin: 0 auto;
 }

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import './home.css';
-import { Gallery, GalleryModal, LoadingScreen } from '../../components';
+import { Awards, Gallery, GalleryModal, LoadingScreen } from '../../components';
 import { useDisclosure } from '@mantine/hooks';
 import { useParams } from 'react-router-dom';
 
@@ -56,6 +56,10 @@ function Home() {
             portfolioData.some(item => item.mainCategory.includes(category))
         );
         validCategories.unshift('All');
+
+        // The API leaves awards out when its database is unavailable
+        const awards = allPortfolioData.data.awards || [];
+        if (awards.length) validCategories.push('Awards');
 
         // Helper function to parse flexible date formats
         const parseFlexibleDate = (dateStr) => {
@@ -136,7 +140,7 @@ function Home() {
                             <option value="Z-A">Z-A</option>
                         </select>
                     </div> */}
-                <div className='home_gallery'>
+                <div className='home_gallery' style={currentCategory === 'Awards' ? { display: 'none' } : undefined}>
                     {sortedPortfolio.map((item, index) => (
                         <React.Fragment key={index}>
                             {currentCategory === "All" ?
@@ -152,6 +156,9 @@ function Home() {
                         </React.Fragment>
                     ))}
                 </div>
+                {awards.length > 0 && (currentCategory === 'All' || currentCategory === 'Awards') &&
+                    <Awards awards={awards} entries={portfolioData} onOpen={handleOpenModal} />
+                }
             </div>
         );
     }
