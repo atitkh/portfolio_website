@@ -7,6 +7,13 @@ import axios from "axios";
 import { joystickController } from "./joystickController";
 import { AdvancedDynamicTexture, TextBlock } from "@babylonjs/gui";
 
+// Served by our own API and named by content: a changed file gets a new name.
+const MEDIA_URL = "https://api.atitkharel.com.np/portfolio/atit/media/";
+const ROOM_FILE = "ff2ddf410e4040c1.glb"; // gallery.glb
+const ROOM_BYTES = 6121680; // for the loading bar when the server sends no length
+const PLAYER_FILE = "274d371011698274.glb"; // player_ak_anim.glb
+const LIGHTING_FILE = "2d4b9a7f596eb50a.env"; // Studio_Softbox_2Umbrellas
+
 class MainScene extends Component {
     constructor(props) {
         super(props);
@@ -141,7 +148,7 @@ class MainScene extends Component {
         light.position = new BABYLON.Vector3(20, 40, 20);
         light.intensity = 1;
 
-        var hdrTexture = BABYLON.CubeTexture.CreateFromPrefilteredData("https://playground.babylonjs.com/textures/Studio_Softbox_2Umbrellas_cube_specular.dds", scene);
+        var hdrTexture = BABYLON.CubeTexture.CreateFromPrefilteredData(MEDIA_URL + LIGHTING_FILE, scene);
         hdrTexture.name = "envTex";
         hdrTexture.gammaSpace = false;
         hdrTexture.setReflectionTextureMatrix(BABYLON.Matrix.RotationY(2.4));
@@ -187,7 +194,7 @@ class MainScene extends Component {
         BABYLON.SceneLoader.ShowLoadingScreen = false;
 
         // load room model
-        this.promiseArray.push(await BABYLON.SceneLoader.ImportMeshAsync("", "https://dl.dropbox.com/scl/fi/cstrm562p1zmgera8bau1/", "gallery.glb?rlkey=se2v9d73zjyy8tp5ecn7ot2pz", this.scene, (evt) => {
+        this.promiseArray.push(await BABYLON.SceneLoader.ImportMeshAsync("", MEDIA_URL, ROOM_FILE, this.scene, (evt) => {
             // onProgress
             var loadedPercent = 0;
             if (evt.lengthComputable) {
@@ -196,7 +203,7 @@ class MainScene extends Component {
                 // var dlCount = evt.loaded / (1024 * 1024);
                 // loadedPercent = Math.floor(dlCount * 100.0) / 100.0;
                 // custom value for now
-                var dlCount = evt.loaded / 6121680;
+                var dlCount = evt.loaded / ROOM_BYTES;
                 loadedPercent = Math.floor(dlCount * 100.0);
             }
             this.loadingProgress("roomMeshes", loadedPercent);
@@ -208,7 +215,7 @@ class MainScene extends Component {
         }));
 
         // load player model
-        this.promiseArray.push(await BABYLON.SceneLoader.ImportMeshAsync("", "https://dl.dropbox.com/scl/fi/fsekzsa4t8sp1knos6qsn/", "player_ak_anim.glb?rlkey=effjdh05kjchm9wsmc99av800", this.scene, (evt) => {
+        this.promiseArray.push(await BABYLON.SceneLoader.ImportMeshAsync("", MEDIA_URL, PLAYER_FILE, this.scene, (evt) => {
             // onProgress
             var loadedPercent = 0;
             if (evt.lengthComputable) {
