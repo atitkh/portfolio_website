@@ -2,11 +2,12 @@
 // aims a jump to another spot. The trigger, or a pinch of the hand, opens what one points at. Walls stop the moves, with the same collisions as on screen (walker.js). One unit of the scene is one metre.
 import { WebXRExperienceHelper } from "@babylonjs/core/XR/webXRExperienceHelper";
 import { WebXRState } from "@babylonjs/core/XR/webXRTypes";
-import { Color3, CreateBox, CreateCylinder, CreateGround, Quaternion, Ray, StandardMaterial, TransformNode, Vector3 } from "./babylon";
+import { Color3, CreateBox, CreateCylinder, CreateGround, CreateSphere, Quaternion, Ray, StandardMaterial, TransformNode, Vector3 } from "./babylon";
 import { Comfort } from "./headsetComfort";
 import { HandModel } from "./headsetHands";
 import { loadController } from "./headsetModels";
-import { HeadsetPanel, SIZE } from "./headsetPanel";
+import { entranceOf } from "./galleryPlan";
+import { HeadsetPanel, HeadsetTag, SIZE } from "./headsetPanel";
 
 const WALK = 2.2; // metres a second; slower than on screen, which is easier on the stomach
 const TURN = Math.PI / 6;
@@ -70,6 +71,7 @@ export class Headset {
         this.parts.setEnabled(true);
         // The trigger of a controller and the pinch of a hand both arrive as this
         sessionManager.session.addEventListener("select", (e) => this.press(e.inputSource.handedness));
+        this.comfort.wake();
         this.greet = this.greeted ? 0 : 0.7; // seconds, until the headset knows where it is
     }
 
@@ -80,8 +82,10 @@ export class Headset {
         this.aim = null;
         this.turned = false;
         this.helpDown = { left: false, right: false };
+        this.sources = {};
         for (const hand of HANDS) { this.pointAt(hand, null); this.goal[hand] = null; }
         this.showArc(null);
+        this.tag.hide();
         this.comfort.rest();
     }
 
@@ -96,7 +100,7 @@ export class Headset {
         };
         this.parts = new TransformNode("headset", scene);
         const add = (mesh, material, parent = this.parts) => {
-            Object.assign(mesh, { material, parent, layerMask, isPickable: false, alwaysSelectAsActiveMesh: true });
+            Object.assign(mesh, { material, parent, layerMask, isPickable: false, alwaysSelectAsActiveMesh: true, alphaIndex: 600 });
             return mesh;
         };
         const [grip, tip] = [flat("wand", "#2b2d36"), flat("wand.tip", "#e9c27a")];
@@ -112,16 +116,38 @@ export class Headset {
             wand.setEnabled(false);
             return [hand, wand];
         }));
-        const light = flat("beam", "#fff3dc", 0.75);
+        const light = flat("beam", "#ffffff", 0.55);
         this.beams = Object.fromEntries(HANDS.map((hand) => {
             const beam = add(CreateBox(`beam.${hand}`, { width: 0.004, height: 0.004, depth: 1 }, scene), light);
             beam.rotationQuaternion = new Quaternion();
             beam.setEnabled(false);
             return [hand, beam];
         }));
+        // Where a beam ends on something one can use
+        const dot = flat("cursor", "#00d6ff");
+        this.cursors = Object.fromEntries(HANDS.map((hand) => {
+            const cursor = add(CreateSphere(`cursor.${hand}`, { diameter: 1, segments: 8 }, scene), dot);
+            cursor.setEnabled(false);
+            return [hand, cursor];
+        }));
+        this.sources = {};
         this.pointed = { left: null, right: null };
         this.comfort = new Comfort(scene, layerMask);
-        this.panel = new HeadsetPanel(scene, layerMask, this.comfort);
+        this.panel = new HeadsetPanel(scene, layerMask, this.comfort, {
+            rooms: this.plan.rooms.map(({ key, name }) => ({ key, name: name || "Main hall" })),
+            here: () => this.roomAt(this.xr.camera.position)?.key,
+            visit: (key) => this.visit(key),
+            leave: () => this.leave(),
+            openLink: (url, entry) => this.openLink(url, entry),
+            around: (entry) => {
+                // A featured one hangs in two rooms: the one the visitor is in counts
+                const holds = (r) => r?.slots.some((s) => s.entry === entry);
+                const here = this.roomAt(this.xr.camera.position);
+                const list = (holds(here) ? here : this.plan.rooms.find(holds))?.slots.map((s) => s.entry) || [];
+                return { list, at: list.indexOf(entry) };
+            },
+        });
+        this.tag = new HeadsetTag(scene, layerMask);
         const skin = flat("hand", "#d9dbe3");
         this.hands = Object.fromEntries(HANDS.map((hand) => {
             const model = new HandModel(scene, skin, layerMask);
@@ -156,6 +182,7 @@ export class Headset {
             const wand = this.wands[source.handedness];
             if (!wand) continue;
             here[source.handedness] = true;
+            this.sources[source.handedness] = source;
             const grip = source.gripSpace && !source.hand && frame.getPose(source.gripSpace, referenceSpace);
             if (grip) {
                 held[source.handedness] = true;
@@ -179,8 +206,13 @@ export class Headset {
             if (!bare[hand]) this.hands[hand].hide();
             if (!here[hand]) this.point(hand, null);
         }
+        this.panel.tick(dt);
         this.panel.heat(this.pointed.right?.button || this.pointed.left?.button || null);
         this.tend(dt);
+        const { left, right } = this.pointed;
+        const named = !this.panel.open && ((right?.box && right) || (left?.box && left));
+        if (named) this.tag.show(named.bare ? "Pinch" : "Trigger", named.box.metadata.entry.title, named.at, this.xr.camera.position);
+        else this.tag.hide();
 
         // With a single controller that one turns and jumps.
         const turner = sticks.right || sticks.left;
@@ -200,6 +232,7 @@ export class Headset {
         const beam = this.beams[hand];
         this.goal[hand] = null;
         beam.setEnabled(Boolean(pose));
+        this.cursors[hand].setEnabled(false);
         if (!pose) { this.pointAt(hand, null); return; }
         this.follow(beam, pose);
         const from = beam.position.clone();
@@ -208,16 +241,24 @@ export class Headset {
         // Only the unseen boxes around displays and walls can be picked, so this stays cheap
         const pick = onPanel ? null : this.scene.pickWithRay(new Ray(from, dir, REACH), (m) => m.isPickable && m.isEnabled());
         const box = pick?.hit && pick.pickedMesh.metadata?.entry ? pick.pickedMesh : null;
-        this.pointAt(hand, onPanel ? { button: onPanel.button, panel: true } : box && { box });
+        this.pointAt(hand, onPanel ? { button: onPanel.button, panel: true } : box && { box, at: pick.pickedPoint, bare });
         const far = onPanel ? onPanel.far : pick?.hit ? pick.distance : REACH;
         if (bare && !onPanel && !box && !this.panel.open) this.goal[hand] = this.floorSpot(from, dir);
         const shown = onPanel || box ? far : Math.min(far, 1.2); // a short stub when there is nothing to open
+        if (onPanel || box) {
+            const cursor = this.cursors[hand];
+            cursor.setEnabled(true);
+            cursor.position.copyFrom(from).addInPlace(dir.scale(shown - 0.006));
+            cursor.scaling.setAll((onPanel ? onPanel.button : box) ? 0.012 + shown * 0.006 : 0.008 + shown * 0.003); // about as large from anywhere
+        }
         beam.position.addInPlace(dir.scale(shown / 2));
         beam.scaling.z = shown;
     }
 
     pointAt(hand, what) {
         const before = this.pointed[hand]?.box;
+        const target = what?.box || what?.button;
+        if (target && target !== (before || this.pointed[hand]?.button)) this.buzz(hand, 0.15, 12);
         this.pointed[hand] = what;
         if (before === what?.box) return;
         const other = this.pointed[hand === "left" ? "right" : "left"]?.box;
@@ -225,14 +266,28 @@ export class Headset {
         what?.box?.metadata.grow(true);
     }
 
+    // A short tick in the hand, where the controller can do it.
+    buzz(hand, strength, ms) {
+        this.sources[hand]?.gamepad?.hapticActuators?.[0]?.pulse?.(strength, ms)?.catch?.(() => { });
+    }
+
     press(hand) {
         const at = this.pointed[hand];
+        if (at?.button || at?.box || this.goal[hand]) this.buzz(hand, 0.5, 30);
         if (at?.panel) at.button?.press();
         else if (at?.box) {
-            this.panel.showEntry(at.box.metadata.entry, (entry) => { this.later = entry; this.leave(); });
+            this.panel.showEntry(at.box.metadata.entry);
             this.standPanel();
         } else if (this.panel.open) this.panel.close();
         else if (this.goal[hand]) this.jumpTo(this.goal[hand]);
+        else if (this.present.bare[hand]) { this.panel.showMenu(); this.standPanel(); } // hands have no menu button
+    }
+
+    // Opens a page beside this one. Where the headset does not allow that, VR ends and the entry's own window offers the same links.
+    openLink(url, entry) {
+        const page = window.open(url, "_blank");
+        if (page) page.opener = null;
+        else { this.later = entry; this.leave(); }
     }
 
     // Without sticks one goes where one points at the floor.
@@ -247,8 +302,8 @@ export class Headset {
     help({ handedness, gamepad }) {
         const down = Boolean(gamepad?.buttons[4]?.pressed);
         if (down && !this.helpDown[handedness]) {
-            if (this.panel.open && !this.panel.entry) this.panel.close();
-            else { this.panel.showHelp(); this.standPanel(); }
+            if (this.panel.open && this.panel.tab) this.panel.close();
+            else { this.panel.showMenu(); this.standPanel(); }
         }
         this.helpDown[handedness] = down;
     }
@@ -268,7 +323,7 @@ export class Headset {
     tend(dt) {
         if (this.greet > 0 && (this.greet -= dt) <= 0) {
             this.greeted = true;
-            this.panel.showHelp();
+            this.panel.showMenu("controls", true);
             this.standPanel();
         }
         const { x, z } = this.xr.camera.position;
@@ -354,11 +409,22 @@ export class Headset {
         q.normalize();
     }
 
-    jumpTo({ x, z }) {
-        const at = this.xr.camera.position;
-        at.x = x;
-        at.z = z;
+    jumpTo({ x, z }, facing = null) {
+        this.comfort.blink(() => {
+            const at = this.xr.camera.position;
+            at.x = x;
+            at.z = z;
+            if (facing !== null) this.turn(facing - this.heading);
+        });
     }
+
+    visit(key) {
+        this.panel.close();
+        const place = entranceOf(this.plan, this.plan.rooms.find((r) => r.key === key));
+        this.jumpTo(place, place.facing);
+    }
+
+    roomAt({ x, z }) { return this.plan.rooms.find((r) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1); }
 
     // The path of something thrown from the hand, up to the floor or the first solid thing.
     throwArc({ position: p, orientation: q }) {
@@ -386,7 +452,7 @@ export class Headset {
     }
 
     canStand(x, z) {
-        return this.plan.rooms.some((r) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) && this.walker.free(x, z);
+        return Boolean(this.roomAt({ x, z })) && this.walker.free(x, z);
     }
 
     showSpot(at) {
