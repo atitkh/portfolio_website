@@ -82,6 +82,7 @@ export class Headset {
         this.aim = null;
         this.turned = false;
         this.helpDown = { left: false, right: false };
+        this.sources = {};
         for (const hand of HANDS) { this.pointAt(hand, null); this.goal[hand] = null; }
         this.showArc(null);
         this.tag.hide();
@@ -208,7 +209,8 @@ export class Headset {
         this.panel.tick(dt);
         this.panel.heat(this.pointed.right?.button || this.pointed.left?.button || null);
         this.tend(dt);
-        const named = !this.panel.open && [this.pointed.right, this.pointed.left].find((what) => what?.box);
+        const { left, right } = this.pointed;
+        const named = !this.panel.open && ((right?.box && right) || (left?.box && left));
         if (named) this.tag.show(named.bare ? "Pinch" : "Trigger", named.box.metadata.entry.title, named.at, this.xr.camera.position);
         else this.tag.hide();
 

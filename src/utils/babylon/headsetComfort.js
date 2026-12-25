@@ -77,10 +77,14 @@ export class Comfort {
     eyelids(dt) {
         if (this.meanwhile) {
             this.shut = Math.min(1, this.shut + dt / 0.09);
-            if (this.shut >= 1) { this.meanwhile(); this.meanwhile = null; }
+            if (this.shut >= 1) {
+                const run = this.meanwhile;
+                this.meanwhile = null; // first, so that a failing one is not tried again every frame
+                run();
+            }
         } else this.shut = Math.max(0, this.shut - dt / 0.2);
         this.lid.setEnabled(this.shut > 0.01);
-        this.lid.visibility = Math.min(1, this.shut);
+        this.lid.visibility = Math.min(0.999, this.shut); // at 1 it would be drawn with the solid things, under cards and beams
     }
 
     rest() {

@@ -188,7 +188,7 @@ export class HeadsetPanel {
         const fixed = 44 + titles * 69 + 62 + (tags.length ? 76 : 0) + linkRows * (PILL.h + PILL.gap) + 40;
         const most = FOOT - 20 - PILL.h / 2 - 20 - 20;
         ctx.font = `400 37px ${TEXT_FONT}`;
-        const lines = Math.min(wrap(ctx, about, text.w, 40).length, Math.floor((most - fixed - 24) / 52));
+        const lines = Math.min(wrap(ctx, about, text.w, 40).length, Math.max(0, Math.floor((most - fixed - 24) / 52)));
         const h = Math.max(620, fixed + lines * 52 + 24);
         Object.assign(card, { h, y: FOOT - PILL.h / 2 - 20 - h });
         glass(ctx, card, 44, INK.card);
