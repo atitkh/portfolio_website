@@ -3,6 +3,7 @@
 import { WebXRExperienceHelper } from "@babylonjs/core/XR/webXRExperienceHelper";
 import { WebXRState } from "@babylonjs/core/XR/webXRTypes";
 import { Color3, CreateBox, CreateCylinder, CreateGround, Quaternion, Ray, StandardMaterial, TransformNode, Vector3 } from "./babylon";
+import { loadController } from "./headsetModels";
 import { HeadsetPanel } from "./headsetPanel";
 
 const WALK = 2.2; // metres a second; slower than on screen, which is easier on the stomach
@@ -24,7 +25,8 @@ export class Headset {
     }
 
     constructor(scene, xr, { plan, walker, layerMask, onLeave }) {
-        Object.assign(this, { scene, xr, plan, walker, onLeave });
+        Object.assign(this, { scene, xr, plan, walker, onLeave, layerMask });
+        this.models = {};
         this.inside = false;
         this.heading = 0;
         this.turned = false;
@@ -121,6 +123,7 @@ export class Headset {
             if (held) {
                 seen.add(source.handedness);
                 this.follow(wand, held.transform);
+                this.dress(source);
             }
             const ray = source.handedness === this.aim ? null : frame.getPose(source.targetRaySpace, referenceSpace);
             this.point(source.handedness, ray?.transform);
@@ -204,6 +207,27 @@ export class Headset {
         const ahead = Vector3.Forward().applyRotationQuaternion(this.xr.camera.rotationQuaternion);
         if (Math.hypot(ahead.x, ahead.z) > 0.2) this.heading = Math.atan2(ahead.x, ahead.z);
     }
+
+    // The simple controller stays until the real one is there, or for good when there is none.
+    dress(source) {
+        const hand = source.handedness;
+        const key = source.profiles.join();
+        const now = this.models[hand];
+        if (now?.key === key) { now.controller?.update(source.gamepad); return; }
+        now?.controller?.dispose();
+        const mine = { key, controller: null };
+        this.models[hand] = mine;
+        this.plain(hand, true);
+        loadController(this.scene, source, this.layerMask).then((controller) => {
+            if (!controller) return;
+            if (this.gone || this.models[hand] !== mine) { controller.dispose(); return; }
+            mine.controller = controller;
+            controller.root.parent = this.wands[hand];
+            this.plain(hand, false);
+        }).catch((err) => console.warn("No controller model:", err.message));
+    }
+
+    plain(hand, yes) { this.wands[hand].getChildMeshes(true).forEach((m) => m.setEnabled(yes)); }
 
     // The headset counts z the other way round.
     follow(node, { position: p, orientation: q }) {
@@ -301,5 +325,8 @@ export class Headset {
         });
     }
 
-    dispose() { this.xr.dispose(); }
+    dispose() {
+        this.gone = true;
+        this.xr.dispose();
+    }
 }
