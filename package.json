@@ -12,7 +12,7 @@
     "@mantine/hooks": "^6.0.13",
     "@mui/icons-material": "^5.11.0",
     "@mui/styled-engine": "^5.11.0",
-    "@snap/camera-kit": "^0.16.2",
+    "@snap/camera-kit": "^1.24.1",
     "@tabler/icons-react": "^2.47.0",
     "axios": "^1.2.1",
     "react": "^18.2.0",

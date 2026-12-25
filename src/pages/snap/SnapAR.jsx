@@ -1,269 +1,159 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Transform2D, bootstrapCameraKit, createMediaStreamSource } from '@snap/camera-kit';
-import { Group, LoadingOverlay, Text } from '@mantine/core';
+import React, { useEffect, useRef, useState } from 'react';
+import { Lens_CameraFacing, Transform2D, bootstrapCameraKit, createMediaStreamSource } from '@snap/camera-kit';
 import { useParams } from 'react-router-dom';
+import './SnapAR.css';
 
-function SnapAR(props) {
-  // get lensID 
-  let { lensID } = useParams();
-  let newTab = true;
+const [WIDTH, HEIGHT] = [320, 570];
 
-  if (!lensID) {
-    lensID = props.lensID;
-    newTab = false;
-  }
-
-  const mediaStreamRef = useRef(null);
-
-  const [mainTitle, setMainTitle] = useState('');
-  const [session, setSession] = useState(null);
-  const [source, setSource] = useState(null);
-  const [currentLens, setCurrentLens] = useState(null);
-  const [lensInitialized, setLensInitialized] = useState(false);
-  const [lensStarted, setLensStarted] = useState(false);
-
-  const setCameraKitSource = useCallback(async (session, deviceId, currentLens) => {
-    // stop lens
-    if (mediaStreamRef.current) {
-      session.pause();
-      mediaStreamRef.current.getVideoTracks()[0].stop();
+// One Camera Kit for the whole visit; a failed start is not kept, so the next try begins again.
+let cameraKit = null;
+const getCameraKit = () => {
+    if (!cameraKit) {
+        cameraKit = bootstrapCameraKit({ apiToken: process.env.REACT_APP_SNAP_TOKEN });
+        cameraKit.catch(() => { cameraKit = null; });
     }
+    return cameraKit;
+};
 
-    // set source
-    mediaStreamRef.current = await navigator.mediaDevices.getUserMedia({
-      video: { deviceId },
-    });
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
-    let cameraType = 'front';
-
-    // check if lens has cameraFacingPreference
-    if (currentLens) {
-      // if lens has cameraFacingPreference, set cameraType to that
-      checkCameraPreference(session, currentLens);
-      return;
+// Snap sometimes says a lens does not exist and finds it a moment later.
+async function loadLens(kit, lensID) {
+    const load = () => kit.lensRepository.loadLens(lensID, process.env.REACT_APP_LENS_GROUP_ID);
+    try {
+        return await load();
+    } catch {
+        await wait(1200);
+        return load();
     }
-    // if lens has no cameraFacingPreference, check if camera is front or back
-    else {
-      mediaStreamRef.current.getVideoTracks()[0].getSettings().facingMode === 'user' ? cameraType = 'front' : cameraType = 'back';
-    }
+}
 
-    // set source
-    const source = createMediaStreamSource(mediaStreamRef.current, { cameraType: cameraType });
-    await session.setSource(source);
-    source.setRenderSize(320, 570);
-    // mirror front camera
-    if (cameraType === 'front') {
-      source.setTransform(Transform2D.MirrorX);
-    }
-    setSource(source);
+const stop = (stream) => stream?.getTracks().forEach((track) => track.stop());
 
-    // export session to parent
-    props.handleSessionExport ? props.handleSessionExport(session, mediaStreamRef.current) : console.log('no handleSessionExport');
+async function openCamera(video) {
+    if (!navigator.mediaDevices) throw Object.assign(new Error('No camera access on this page'), { name: 'NotFoundError' });
+    return navigator.mediaDevices.getUserMedia({ video });
+}
 
-    // start lens
-    session.play();
-    setLensStarted(true);
-  }, []);
+const MESSAGES = {
+    LegalError: "Lenses need your OK to Snap's terms before they can start.",
+    NotAllowedError: 'The camera is blocked. Allow it for this site in your browser, then try again.',
+    NotFoundError: 'No camera was found on this device.',
+    OverconstrainedError: 'No camera was found on this device.',
+    NotReadableError: 'The camera is busy. Close other apps that use it, then try again.',
+    PlatformNotSupportedError: 'This browser cannot run lenses.',
+    WebGLError: 'This browser cannot run lenses.',
+};
+const messageFor = (error) => MESSAGES[error?.name] || 'This lens could not be started right now.';
 
-  const attachCamerasToSelect = useCallback(async (session) => {
-    const cameraSelect = document.getElementById('cameras');
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    const cameras = devices.filter(({ kind }) => kind === 'videoinput');
+// Runs one lens on the visitor's camera. In the entry window it takes the place of the picture; /snapar/:lensID shows it on its own page.
+function SnapAR({ lensID: given, snapLink }) {
+    const params = useParams();
+    const lensID = given || params.lensID;
+    const box = useRef(null);
+    const switchTo = useRef(null);
+    const [attempt, setAttempt] = useState(0);
+    const [title, setTitle] = useState('');
+    const [cameras, setCameras] = useState([]);
+    const [camera, setCamera] = useState('');
+    const [running, setRunning] = useState(false);
+    const [failed, setFailed] = useState(null);
 
-    if (cameraSelect && cameras.length > 0 && devices) {
-      cameras.forEach((camera) => {
-        const option = document.createElement('option');
+    useEffect(() => {
+        let gone = false;
+        let session = null;
+        let stream = null;
+        let canvas = null;
 
-        option.value = camera.deviceId;
-        option.text = camera.label;
+        const close = () => {
+            switchTo.current = null;
+            stop(stream);
+            stream = null;
+            canvas?.remove();
+            // A session that broke may refuse to be closed
+            session?.destroy().catch(() => { });
+            session = null;
+        };
+        const fail = (error) => {
+            if (gone) return;
+            console.error(error);
+            close();
+            setRunning(false);
+            setFailed(messageFor(error));
+        };
 
-        cameraSelect.appendChild(option);
-      });
+        const show = async (video) => {
+            stop(stream); // phones open one camera at a time
+            const opened = await openCamera(video);
+            if (gone || !session) return stop(opened);
+            stream = opened;
+            const { facingMode, deviceId } = stream.getVideoTracks()[0].getSettings();
+            const front = facingMode === 'user';
+            const source = createMediaStreamSource(stream, { cameraType: front ? 'front' : 'back' });
+            await session.setSource(source);
+            if (gone || !session) return undefined;
+            await source.setRenderSize(WIDTH, HEIGHT);
+            if (front) source.setTransform(Transform2D.MirrorX);
+            setCamera(deviceId || '');
+            return session.play();
+        };
 
-      cameraSelect.addEventListener('change', (event) => {
-        const deviceId = (event.target).selectedOptions[0]
-          .value;
+        const start = async () => {
+            const kit = await getCameraKit();
+            if (gone) return;
+            const lens = await loadLens(kit, lensID);
+            if (gone) return;
+            const opened = await kit.createSession();
+            if (gone) { opened.destroy().catch(() => { }); return; }
+            session = opened;
+            session.events.addEventListener('error', ({ detail }) => {
+                // Others, like a picture that could not be read, do not stop the lens
+                if (['LensExecutionError', 'LensAbortError'].includes(detail.error?.name)) fail(detail.error);
+            });
+            setTitle(lens.name);
+            await session.applyLens(lens); // asks for Snap's terms the first time
+            if (gone || !session) return;
+            const back = lens.cameraFacingPreference === Lens_CameraFacing.CAMERA_FACING_BACK;
+            await show({ facingMode: back ? 'environment' : 'user' });
+            if (gone || !session) return;
+            canvas = session.output.live;
+            box.current.prepend(canvas);
+            setRunning(true);
+            // Names of cameras are only given once one is allowed
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            if (gone) return;
+            setCameras(devices.filter(({ kind }) => kind === 'videoinput'));
+            switchTo.current = (deviceId) => show({ deviceId: { exact: deviceId } }).catch(fail);
+        };
 
-        setCameraKitSource(session, deviceId);
-      });
-    }
-  }, [setCameraKitSource]);
+        setFailed(null);
+        setRunning(false);
+        start().catch(fail).finally(() => {
+            // Snap's own window takes the focus; without it Escape would not close the entry window.
+            if (!gone && document.activeElement === document.body) box.current?.focus({ preventScroll: true });
+        });
+        return () => { gone = true; close(); };
+    }, [lensID, attempt]);
 
-  const checkCameraPreference = useCallback(async (session, currentLens) => {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    const cameras = devices.filter(({ kind }) => kind === 'videoinput');
-    const cameraSelect = document.getElementById('cameras');
-
-    if (cameras.length > 0) {
-      let usableCams = [];
-
-      // if lens has cameraFacingPreference, set cameraType to that
-      if (currentLens.cameraFacingPreference?.toString().toLowerCase().includes('front')) {
-        usableCams = cameras.filter(({ label }) => label.toString().toLowerCase().includes('front'));
-      }
-      else {
-        usableCams = cameras.filter(({ label }) => label.toString().toLowerCase().includes('back'));
-      }
-
-      if (cameraSelect && usableCams.length > 0) {
-        cameraSelect.value = usableCams[0]?.deviceId;
-      }
-      setCameraKitSource(session, usableCams[0]?.deviceId);
-    }
-  }, [setCameraKitSource]);
-
-  // This useEffect hook runs once when the component mounts
-  useEffect(() => {
-    async function init() {
-      let lens;
-      // Bootstrap the camera kit with the provided API token
-      const cameraKit = await bootstrapCameraKit({
-        apiToken: process.env.REACT_APP_SNAP_TOKEN,
-      });
-
-      // Create a new session
-      const session = await cameraKit.createSession();
-      setSession(session);
-
-      // Add an event listener for errors
-      session.events.addEventListener('error', (event) => {
-        console.error(event);
-      });
-
-      // Replace the canvas element with the live output of the session
-      document.getElementById('canvas').replaceWith(session.output.live);
-      // let canvas = session.output.live;
-      // console.warn('canvas', canvas);
-
-
-      // const startRecordingBtn = document.getElementById('startRecording');
-      // const stopRecordingBtn = document.getElementById('stopRecording');
-      // const downloadRecordingBtn = document.getElementById('downloadRecording');
-
-      // let mediaRecorder;
-      // let recordedChunks = [];
-
-      // const canvasStream = canvas.captureStream();
-      // startRecordingBtn.addEventListener('click', () => {
-      //   mediaRecorder = new MediaRecorder(canvasStream);
-
-      //   mediaRecorder.ondataavailable = (event) => {
-      //     if (event.data.size > 0) {
-      //       recordedChunks.push(event.data);
-      //     }
-      //   };
-
-      //   mediaRecorder.onstop = () => {
-      //     const videoBlob = new Blob(recordedChunks, { type: 'video/mp4' });
-      //     const url = URL.createObjectURL(videoBlob);
-      //     recordedChunks = [];
-
-      //     downloadRecordingBtn.href = url;
-      //     downloadRecordingBtn.download = 'recorded-video.mp4';
-      //     downloadRecordingBtn.disabled = false;
-
-      //     const video = document.createElement('video');
-      //     video.src = url;
-      //     video.controls = true;
-      //     document.body.appendChild(video);
-      //   };
-
-      //   mediaRecorder.start();
-      //   startRecordingBtn.disabled = true;
-      //   stopRecordingBtn.disabled = false;
-      // });
-
-      // stopRecordingBtn.addEventListener('click', () => {
-      //   mediaRecorder.stop();
-      //   startRecordingBtn.disabled = false;
-      //   stopRecordingBtn.disabled = true;
-      // });
-
-      // Create a new user media source and set it as the session source
-      // const userMediaSource = await createUserMediaSource();
-      // const source = session.setSource(userMediaSource);
-      // (await source).setRenderSize(320, 570);
-      // setSource(source);
-
-      // Load the lenses and apply the first one
-      if (lensID) {
-        lens = await cameraKit.lensRepository.loadLens(lensID, process.env.REACT_APP_LENS_GROUP_ID);
-        const appliedLens = lens;
-        await session.applyLens(appliedLens);
-        // setLenses(lenses);
-        setCurrentLens(lens);
-        setMainTitle(appliedLens.name);
-      }
-
-      await setCameraKitSource(session, true, lens);
-      await attachCamerasToSelect(session);
-
-      // Set the lensInitialized flag to true
-      setLensInitialized(true);
-    }
-
-    if (!session) {
-      init();
-    }
-  }, []);
-
-  // Render the canvas and select elements
-  return (
-    <>
-      {!newTab && <LoadingOverlay visible={!lensInitialized} overlayBlur={2} />}
-      <div>
-        <Group position="center" style={{ marginTop: 20 }}>
-          <Text
-            size={'xl'}
-            weight={700}
-            color='black'
-            style={{
-              textAlign: 'center',
-              textTransform: 'uppercase'
-            }}
-          >{mainTitle}</Text>
-        </Group>
-
-        <Group position="center" style={{ marginTop: 20, maxWidth: '320', maxHeight: '570' }}>
-          <div id="canvas" style={{
-            width: '320px',
-            height: '570px',
-
-            position: 'relative',
-            borderRadius: '0.5rem',
-            boxShadow: '0 0 0.5rem 0 rgba(0, 0, 0, 0.2)',
-          }}>
-            <LoadingOverlay visible={!lensInitialized} overlayBlur={2} />
-          </div>
-
-          <Group style={{ position: 'absolute', top: 20, right: 20 }}>
-            <Text size='md' weight={500} color='dimmed'>Select Camera</Text>
-            <select id="cameras"></select>
-          </Group>
-
-          <div className='overlay' style={{ position: 'absolute', zIndex: '0.5' }}>
-            {/* <Button
-              onClick={() => {
-                if (lensStarted) {
-                  session.pause();
-                  setLensStarted(false);
-                } else {
-                  session.play('live');
-                  setLensStarted(true);
-                }
-              }}
-              style={{ position: 'absolute', bottom: 20, left: 20 }}
-            >
-              {lensStarted ? 'Pause' : 'Play'}
-            </Button> */}
-          </div>
-          <button id="startRecording">Start Recording</button>
-          <button id="stopRecording" disabled>Stop Recording</button>
-          <button id="downloadRecording" disabled>Download Recording</button>
-        </Group>
-      </div>
-    </>
-  );
+    const player = (
+        <div className='lens_box' ref={box} tabIndex={-1} aria-busy={!running && !failed}>
+            {!running && !failed && <p className='lens_note' role='status'><span className='lens_spinner' />Starting the lens…</p>}
+            {failed && (
+                <div className='lens_note' role='alert'>
+                    <p>{failed}</p>
+                    <button type='button' onClick={() => setAttempt(attempt + 1)}>Try again</button>
+                    {snapLink && <a href={snapLink} target='_blank' rel='noreferrer'>Try on Snapchat</a>}
+                </div>
+            )}
+            {running && cameras.length > 1 && (
+                <select className='lens_camera' aria-label='Camera' value={camera} onChange={(e) => switchTo.current?.(e.target.value)}>
+                    {cameras.map((c, i) => <option key={c.deviceId} value={c.deviceId}>{c.label || `Camera ${i + 1}`}</option>)}
+                </select>
+            )}
+        </div>
+    );
+    if (given) return player;
+    return <div className='lens_page'><h1>{title}</h1>{player}</div>;
 }
 
 export default SnapAR;
