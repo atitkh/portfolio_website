@@ -13,26 +13,8 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
     const [startAR, setStartAR] = useState(false);
     const isMobile = useMediaQuery("(max-width: 50rem)");
 
-    const [session, setSession] = useState(null);
-    const [mediaStream, setMediaStream] = useState(null);
-
-    const handleSession = (session, mediaStream) => {
-        if (session) {
-            setSession(session);
-        }
-        if (mediaStream) {
-            setMediaStream(mediaStream);
-        }
-    }
-
     const handleOnClose = () => {
         onClose();
-        if (session) {
-            session.pause(); session.removeLens(); session.destroy(); setSession(null);
-        }// pause the session
-        if (mediaStream) {
-            mediaStream.getVideoTracks().forEach(track => track.stop()); setMediaStream(null);
-        } // stop all tracks
         setStartAR(false);
     }
 
@@ -71,7 +53,7 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
                 padding: isMobile ? '0' : '0 0.8rem 0.8rem 0.8rem',
                 gap: '1rem',
             }}>
-                <div id='canvas' style={{
+                <div style={{
                     flex: 1,
                     maxWidth: '320px',
                     maxHeight: '570px',
@@ -82,21 +64,28 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
                     borderRadius: '0.5rem',
                     boxShadow: '0 0 0.5rem 0 rgba(0, 0, 0, 0.2)',
                 }}>
-                    <Image
-                        withPlaceholder
-                        src={video ? video : image}
-                        alt={title}
-                        key={key}
-                        radius="md"
-                        height={570}
-                        width={320}
-                        sx={{
-                            borderRadius: '0.5rem',
-                            boxShadow: '0 0 0.5rem 0 rgba(0, 0, 0, 0.2)',
-                        }}
-                    />
+                    {/* The running lens takes the place of the picture */}
+                    {lensID && startAR ? (
+                        <Suspense fallback={null}>
+                            <SnapAR lensID={lensID} snapLink={(projectLink || []).find((link) => link.includes('snapchat.com'))} />
+                        </Suspense>
+                    ) : (
+                        <Image
+                            withPlaceholder
+                            src={video ? video : image}
+                            alt={title}
+                            key={key}
+                            radius="md"
+                            height={570}
+                            width={320}
+                            sx={{
+                                borderRadius: '0.5rem',
+                                boxShadow: '0 0 0.5rem 0 rgba(0, 0, 0, 0.2)',
+                            }}
+                        />
+                    )}
 
-                    {item.win &&
+                    {item.win && !startAR &&
                         <div style={{
                             position: 'absolute',
                             top: 0,
@@ -107,24 +96,7 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
                             </div>
                         </div>
                     }
-
-                    {/* start AR if lens id is present and button is clicked */}
-                    {lensID && startAR && (
-                        <Suspense fallback={null}>
-                            <SnapAR lensID={lensID} opened={opened} startAR={startAR} handleSessionExport={handleSession} />
-                        </Suspense>
-                    )}
                 </div>
-
-                {/* add select camers if mobile device */}
-                {lensID && isMobile ?
-                    <Group>
-                        <Text size='md' weight={500} color='dimmed'>Select Camera</Text>
-                        <select id="cameras"></select>
-                    </Group>
-                    :
-                    null
-                }
 
                 <div style={{ flex: 1 }}>
                     <Stack spacing={0}>
@@ -152,7 +124,7 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
                             }
                         </Text>
 
-                        {lensID &&
+                        {lensID && !startAR &&
                             // <Button component="a" href={`/snapar/${lensID}`} target='_blank' variant="filled" size='md' radius={'md'} style={{ marginTop: '0.5rem' }} leftIcon={<IconExternalLink />}>
                             //     Try on Browser
                             // </Button>
@@ -161,7 +133,7 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
                             </Button>
                         }
 
-                        {projectLink.map((item, index) => (
+                        {(projectLink || []).map((item, index) => (
                             <Button key={index} component="a" href={item} target='_blank' variant="filled" size='md' radius={'md'} style={{ marginTop: '0.5rem' }} leftIcon={
                                 item.includes('github.com') ? <GitHub /> :
                                     item.includes('devpost.com') ? <IconPaperclip /> :
