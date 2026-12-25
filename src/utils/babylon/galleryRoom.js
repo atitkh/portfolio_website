@@ -10,7 +10,7 @@ import { PORTAL, wallsOf } from "./galleryPlan";
 import { HERO, OAK, STONE, STYLES, canvasFor, certificateCanvas, glowCanvas, helpCanvas, paint, plasterCanvas, oakCanvas, shadowCanvas, stoneCanvas, textCanvas } from "./galleryPainter";
 
 // The avatar is twice life size, so the building is too.
-export const SCALE = 2;
+export const SCALE = 1; // units of the scene in a metre; a headset needs it to be 1
 export const MAIN = 1; // layer of the visitor's camera
 export const MAP = 2; // layer of the minimap
 const LOADS_AT_ONCE = 6;
@@ -184,6 +184,16 @@ export class GalleryRoom {
             m.opacityFresnelParameters = new FresnelParameters({ bias: 0.12, power: 0.7, leftColor: new Color3(0.6, 0.6, 0.6), rightColor: new Color3(0.97, 0.97, 0.97) });
         }
         return m;
+    }
+
+    // Drawing the room twice is too much for a headset, which already draws it once for each eye.
+    reflections(on) {
+        if (!this.mirror) return;
+        this.mirror.setEnabled(on);
+        for (const m of [this.mat.oak, this.mat.stone]) {
+            m.alpha = on ? 0.01 : 1;
+            m.opacityFresnelParameters.isEnabled = on;
+        }
     }
 
     // Soft patches laid on floors and walls: dark for shadows, added light for glows.
@@ -547,6 +557,7 @@ export class GalleryRoom {
         box.actionManager = new ActionManager(this.scene);
         const size = targets.map((t) => t.scaling.clone());
         const grow = (f) => () => targets.forEach((t, n) => { t.scaling = size[n].scale(f); });
+        box.metadata = { entry, grow: (on) => grow(on ? 1.03 : 1)() }; // for the headset, which has no mouse
         box.actionManager.registerAction(new ExecuteCodeAction(ActionManager.OnPickTrigger, () => this.onOpen(entry)));
         box.actionManager.registerAction(new ExecuteCodeAction(ActionManager.OnPointerOverTrigger, grow(1.03)));
         box.actionManager.registerAction(new ExecuteCodeAction(ActionManager.OnPointerOutTrigger, grow(1)));

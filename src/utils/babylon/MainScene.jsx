@@ -18,7 +18,7 @@ class MainScene extends Component {
     canvasRef = React.createRef();
     fpsRef = React.createRef();
     progress = { playerModel: 0, portfolioData: 0 };
-    state = { near: null, rooms: [], ready: false, failed: null, fade: false };
+    state = { near: null, rooms: [], ready: false, failed: null, fade: false, headset: false };
 
     async componentDidMount() {
         try {
@@ -72,9 +72,59 @@ class MainScene extends Component {
         this.visitor.pause(Boolean(this.props.paused));
         this.props.setLoading(false);
         canvas.focus();
+        this.findHeadset().catch((err) => console.warn(err));
     }
 
+    // Its code is fetched beforehand: a headset only opens straight from a click.
+    async findHeadset() {
+        if (!navigator.xr || !(await navigator.xr.isSessionSupported?.("immersive-vr"))) return;
+        const { Headset } = await import("./headset");
+        const headset = this.gone ? null : await Headset.create(this.scene, { plan: this.plan, walker: this.visitor.walker, layerMask: MAIN, onLeave: this.leaveHeadset });
+        if (this.gone) headset?.dispose();
+        if (!headset || this.gone) return;
+        this.headset = headset;
+        this.setState({ headset: true });
+    }
+
+    enterHeadset = async () => {
+        if (this.inHeadset) return;
+        this.inHeadset = true;
+        const { visitor, scene } = this;
+        const { x, z } = visitor.walker.at;
+        visitor.pause(true);
+        visitor.show(false);
+        this.room.reflections(false);
+        // One starts where the avatar stands, looking the same way.
+        visitor.camera.position.set(x * SCALE, 0, z * SCALE);
+        visitor.camera.rotation.set(0, visitor.yaw, 0);
+        scene.activeCameras = null;
+        scene.activeCamera = visitor.camera;
+        try {
+            await this.headset.enter();
+        } catch (err) {
+            console.warn(err);
+            this.leaveHeadset({ x, z, facing: visitor.yaw });
+        }
+    };
+
+    leaveHeadset = (place, entry) => {
+        if (this.gone) return;
+        this.inHeadset = false;
+        this.room.reflections(true);
+        this.visitor.show(true);
+        this.visitor.goTo(place);
+        this.scene.activeCameras = [this.visitor.camera, this.mapCamera];
+        this.visitor.pause(Boolean(this.props.paused));
+        this.onResize();
+        if (entry) this.open(entry); // its links were asked for
+    };
+
     frame = () => {
+        if (this.inHeadset) {
+            this.headset.update(this.engine.getDeltaTime() / 1000);
+            this.scene.render();
+            return;
+        }
         if (document.hidden) return;
         const seconds = this.engine.getDeltaTime() / 1000;
         // Behind an open entry the room stands still; no need to keep the graphics card busy.
@@ -110,6 +160,7 @@ class MainScene extends Component {
         this.gone = true;
         clearTimeout(this.jump);
         window.removeEventListener("resize", this.onResize);
+        this.headset?.dispose();
         this.visitor?.dispose();
         this.room?.dispose();
         this.engine?.stopRenderLoop();
@@ -175,7 +226,7 @@ class MainScene extends Component {
         this.mapCamera.layerMask = MAP;
         const half = (MAP_METRES * SCALE) / 2;
         Object.assign(this.mapCamera, { orthoLeft: -half, orthoRight: half, orthoTop: half, orthoBottom: -half, minZ: 1, maxZ: 400 });
-        this.arrow = CreateCylinder("arrow", { diameter: 5.4, diameterTop: 0, height: 8, tessellation: 3 }, this.scene);
+        this.arrow = CreateCylinder("arrow", { diameter: 2.7 * SCALE, diameterTop: 0, height: 4 * SCALE, tessellation: 3 }, this.scene);
         this.arrow.rotation.x = Math.PI / 2;
         this.arrow.scaling.z = 0.2;
         this.arrow.layerMask = MAP;
@@ -205,16 +256,16 @@ class MainScene extends Component {
     }
 
     render() {
-        const { near, rooms, ready, failed, fade } = this.state;
+        const { near, rooms, ready, failed, fade, headset } = this.state;
         return (
             <>
                 <canvas ref={this.canvasRef} id="renderCanvas" tabIndex={0} aria-label="3D gallery of the portfolio"
-                    style={{ display: 'block', touchAction: 'none', outline: 'none', cursor: 'grab' }} />
+                    style={{ display: 'block', background: '#14141a', touchAction: 'none', outline: 'none', cursor: 'grab' }} />
                 {new URLSearchParams(window.location.search).has("fps") && <div className='fps' ref={this.fpsRef} />}
                 {failed && <div className='vr_failed'><p>{failed}</p><a href='/'>See the portfolio as a page</a></div>}
                 <div className='vr_fade' style={{ opacity: fade ? 1 : 0 }} />
                 {ready && !this.props.paused && (
-                    <VrHud near={near} rooms={rooms} touch={touch()} onOpen={this.open} onVisit={this.visit}
+                    <VrHud near={near} rooms={rooms} touch={touch()} onOpen={this.open} onVisit={this.visit} onHeadset={headset ? this.enterHeadset : null}
                         onStick={(x, y) => { this.visitor.stick = { x, y }; }} onJump={() => this.visitor.jump()} />
                 )}
             </>
