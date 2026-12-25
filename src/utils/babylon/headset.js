@@ -3,11 +3,16 @@
 import { WebXRExperienceHelper } from "@babylonjs/core/XR/webXRExperienceHelper";
 import { WebXRState } from "@babylonjs/core/XR/webXRTypes";
 import { Color3, CreateBox, CreateCylinder, CreateGround, Quaternion, Ray, StandardMaterial, TransformNode, Vector3 } from "./babylon";
+import { Comfort } from "./headsetComfort";
+import { HandModel } from "./headsetHands";
 import { loadController } from "./headsetModels";
-import { HeadsetPanel } from "./headsetPanel";
+import { HeadsetPanel, SIZE } from "./headsetPanel";
 
 const WALK = 2.2; // metres a second; slower than on screen, which is easier on the stomach
 const TURN = Math.PI / 6;
+const SPIN = Math.PI / 2; // a second, when turning smoothly
+const PANEL = { ...SIZE, far: 1.6 }; // metres in front of the eyes
+const HAND_REACH = 7; // how far bare hands can jump
 const DEAD = 0.18; // sticks never rest exactly at zero
 const ARC = { speed: 6.5, gravity: 9.8, step: 0.06, dots: 22 };
 const GOOD = "#6fe3a5";
@@ -39,6 +44,7 @@ export class Headset {
             if (state !== WebXRState.NOT_IN_XR || !this.inside) return;
             this.inside = false;
             this.panel.close();
+            this.comfort.mesh.setEnabled(false);
             for (const hand of ["left", "right"]) this.pointAt(hand, null);
             this.parts.setEnabled(false);
             const { x, z } = xr.camera.position;
@@ -50,7 +56,7 @@ export class Headset {
 
     // Has to run straight from a click. The scene's active camera says where one starts.
     async enter() {
-        await this.xr.enterXRAsync("immersive-vr", "local-floor");
+        await this.xr.enterXRAsync("immersive-vr", "local-floor", undefined, { optionalFeatures: ["hand-tracking"] });
         this.inside = true;
         this.parts.setEnabled(true);
         // The trigger of a controller and the pinch of a hand both arrive as this
@@ -95,7 +101,15 @@ export class Headset {
             return [hand, beam];
         }));
         this.pointed = { left: null, right: null };
-        this.panel = new HeadsetPanel(scene, layerMask);
+        this.comfort = new Comfort(scene, layerMask);
+        this.panel = new HeadsetPanel(scene, layerMask, this.comfort);
+        const skin = flat("hand", "#d9dbe3");
+        this.hands = Object.fromEntries(["left", "right"].map((hand) => {
+            const model = new HandModel(scene, skin, layerMask);
+            model.root.parent = this.parts;
+            return [hand, model];
+        }));
+        this.goal = { left: null, right: null }; // where a bare hand points at the floor
         this.arcMaterial = flat("arc", GOOD, 0.9);
         this.arc = Array.from({ length: ARC.dots }, () => add(CreateBox("arc", { size: 0.022 }, scene), this.arcMaterial));
         this.spot = new TransformNode("spot", scene);
@@ -115,6 +129,8 @@ export class Headset {
         this.look();
 
         const seen = new Set();
+        const bare = new Set();
+        this.moving = false;
         const sticks = {};
         for (const source of session.inputSources) {
             const wand = this.wands[source.handedness];
@@ -126,7 +142,13 @@ export class Headset {
                 this.dress(source);
             }
             const ray = source.handedness === this.aim ? null : frame.getPose(source.targetRaySpace, referenceSpace);
-            this.point(source.handedness, ray?.transform);
+            this.point(source.handedness, ray?.transform, Boolean(source.hand));
+            if (source.hand) {
+                bare.add(source.handedness);
+                this.hands[source.handedness].update(frame, source.hand, referenceSpace);
+                continue;
+            }
+            this.help(source);
             // Controllers with a touchpad put its two axes before those of the stick
             const axes = source.gamepad?.axes || [];
             if (axes.length >= 2) sticks[source.handedness] = { x: axes[axes.length >= 4 ? 2 : 0], y: axes[axes.length >= 4 ? 3 : 1], source };
@@ -134,6 +156,7 @@ export class Headset {
         const here = new Set([...session.inputSources].map((s) => s.handedness));
         for (const hand of ["left", "right"]) {
             this.wands[hand].setEnabled(seen.has(hand));
+            if (!bare.has(hand)) this.hands[hand].hide();
             if (!here.has(hand)) this.point(hand, null);
         }
         this.panel.heat(this.pointed.right?.button || this.pointed.left?.button || null);
@@ -141,15 +164,21 @@ export class Headset {
 
         // With a single controller that one turns and jumps.
         const turner = sticks.right || sticks.left;
-        if (sticks.right && sticks.left) this.walk(sticks.left, dt);
-        if (turner) this.steer(turner, frame, referenceSpace);
-        else if (this.aim) this.showArc((this.aim = null));
+        if (sticks.right && sticks.left && this.comfort.walk) this.walk(sticks.left, dt);
+        if (turner) this.steer(turner, frame, referenceSpace, dt);
+        else {
+            this.aim = null;
+            this.showArc(null);
+            this.showSpot(this.goal.right || this.goal.left);
+        }
+        this.comfort.update(this.xr.camera, this.moving, dt);
     }
 
     /* ---------- pointing and opening ---------- */
 
-    point(hand, pose) {
+    point(hand, pose, bare = false) {
         const beam = this.beams[hand];
+        this.goal[hand] = null;
         beam.setEnabled(Boolean(pose));
         if (!pose) { this.pointAt(hand, null); return; }
         this.follow(beam, pose);
@@ -161,6 +190,7 @@ export class Headset {
         const box = pick?.hit && pick.pickedMesh.metadata?.entry ? pick.pickedMesh : null;
         this.pointAt(hand, onPanel ? { button: onPanel.button, panel: true } : box && { box });
         const far = onPanel ? onPanel.far : pick?.hit ? pick.distance : REACH;
+        if (bare && !onPanel && !box && !this.panel.open) this.goal[hand] = this.floorSpot(from, dir);
         const shown = onPanel || box ? far : Math.min(far, 1.2); // a short stub when there is nothing to open
         beam.position.addInPlace(dir.scale(shown / 2));
         beam.scaling.z = shown;
@@ -181,15 +211,38 @@ export class Headset {
         else if (at?.box) {
             this.panel.showEntry(at.box.metadata.entry, (entry) => { this.later = entry; this.leave(); });
             this.standPanel();
-        } else this.panel.close();
+        } else if (this.panel.open) this.panel.close();
+        else if (this.goal[hand]) this.jumpTo(this.goal[hand]);
     }
 
-    // In front of the visitor, nearer when a wall or a display is in the way.
+    // Without sticks one goes where one points at the floor.
+    floorSpot(from, dir) {
+        if (dir.y > -0.12) return null;
+        const far = from.y / -dir.y;
+        const at = { x: from.x + dir.x * far, z: from.z + dir.z * far };
+        return far < HAND_REACH && this.walker.sight(from, dir, far) >= far - 1e-6 && this.canStand(at.x, at.z) ? at : null;
+    }
+
+    // The lower button of either controller brings the help and settings back.
+    help({ handedness, gamepad }) {
+        const down = Boolean(gamepad?.buttons[4]?.pressed);
+        if (down && !this.helpDown?.[handedness]) {
+            if (this.panel.open && !this.panel.entry) this.panel.close();
+            else { this.panel.showHelp(); this.standPanel(); }
+        }
+        this.helpDown = { ...this.helpDown, [handedness]: down };
+    }
+
+    // In front of the visitor. With something in the way of its middle or its sides it comes nearer and gets smaller, so it looks the same.
     standPanel() {
         const { x, y, z } = this.xr.camera.position;
-        const dir = { x: Math.sin(this.heading), y: 0, z: Math.cos(this.heading) };
-        const far = Math.max(0.7, this.walker.sight({ x, y, z }, dir, 1.6, 0.15));
-        this.panel.place(x + dir.x * far, Math.max(0.9, y - 0.1), z + dir.z * far, this.heading);
+        const side = Math.atan2(PANEL.w / 2, PANEL.far);
+        const free = [-side, 0, side].map((turn) => {
+            const dir = { x: Math.sin(this.heading + turn), y: 0, z: Math.cos(this.heading + turn) };
+            return this.walker.sight({ x, y, z }, dir, PANEL.far / Math.cos(turn), 0.08) * Math.cos(turn);
+        });
+        const far = Math.max(0.45, Math.min(...free));
+        this.panel.place(x + Math.sin(this.heading) * far, Math.max(0.9, y - 0.1 * (far / PANEL.far)), z + Math.cos(this.heading) * far, this.heading, far / PANEL.far);
     }
 
     tend(dt) {
@@ -238,6 +291,7 @@ export class Headset {
     walk({ x, y }, dt) {
         const push = Math.hypot(x, y);
         if (push < DEAD) return;
+        this.moving = true;
         const pace = (WALK * Math.min(1, (push - DEAD) / (0.95 - DEAD))) / push;
         const [sin, cos] = [Math.sin(this.heading), Math.cos(this.heading)];
         const [side, ahead] = [x * pace, -y * pace];
@@ -248,7 +302,7 @@ export class Headset {
         at.z = this.walker.at.z;
     }
 
-    steer({ x, y, source }, frame, space) {
+    steer({ x, y, source }, frame, space, dt) {
         if (this.aim) {
             const pose = frame.getPose(source.targetRaySpace, space);
             if (pose) this.showArc(this.throwArc(pose.transform));
@@ -262,7 +316,10 @@ export class Headset {
         if (Math.abs(x) < 0.4 && Math.abs(y) < 0.4) this.turned = false;
         else if (this.turned) return;
         else if (y < -0.7 && Math.abs(y) > Math.abs(x)) this.aim = source.handedness;
-        else if (Math.abs(x) > 0.7) {
+        else if (this.comfort.smooth && Math.abs(x) >= 0.4) {
+            this.moving = true;
+            this.turn(x * SPIN * dt);
+        } else if (Math.abs(x) > 0.7) {
             this.turned = true;
             this.turn(Math.sign(x) * TURN);
         }
@@ -310,10 +367,16 @@ export class Headset {
         return this.plan.rooms.some((r) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) && this.walker.free(x, z);
     }
 
+    showSpot(at) {
+        this.spot.setEnabled(Boolean(at));
+        if (!at) return;
+        this.spot.position.set(at.x, 0.02, at.z);
+        this.arcMaterial.emissiveColor = Color3.FromHexString(GOOD);
+    }
+
     showArc(path) {
         this.landing = path?.good ? path.points[path.points.length - 1] : null;
-        this.spot.setEnabled(Boolean(this.landing));
-        if (this.landing) this.spot.position.set(this.landing.x, 0.02, this.landing.z);
+        this.showSpot(this.landing);
         if (path) this.arcMaterial.emissiveColor = Color3.FromHexString(path.good ? GOOD : BAD);
         this.arc.forEach((dot, i) => {
             dot.setEnabled(Boolean(path));

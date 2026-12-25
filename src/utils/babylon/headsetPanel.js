@@ -1,14 +1,15 @@
 // The entry window for inside a headset, where a web page cannot be shown: one drawn board that stands in front of the visitor.
 import { Color3, CreatePlane, DynamicTexture, Matrix, StandardMaterial, Texture, Vector3 } from "./babylon";
+import { CHOICES } from "./headsetComfort";
 import { SIGN_FONT, blank, write } from "./galleryPainter";
 
-const SIZE = { w: 1.6, h: 1 }; // metres
+export const SIZE = { w: 1.6, h: 1 }; // metres
 const PX = 1000; // a metre
 const [W, H] = [SIZE.w * PX, SIZE.h * PX];
-const PICTURE = { x: 50, y: 50, w: 560, h: 900 };
+const PICTURE = { x: 50, y: 50, w: 560, h: 790 };
 const TEXT = { x: 670, w: 870 };
 
-const HELP = [["Left stick", "Walk"], ["Right stick, sideways", "Turn"], ["Right stick, forward", "Aim, let go to jump there"], ["Point and trigger", "Open what you see"]];
+const HELP = [["Left stick", "Walk"], ["Right stick, sideways", "Turn"], ["Right stick, forward", "Aim, let go to jump there"], ["Point and trigger", "Open what you see"], ["Button A or X", "This board again"], ["Bare hands", "Pinch: open, or go to the floor spot"]];
 
 const rounded = (ctx, { x, y, w, h }, r, colour) => {
     ctx.fillStyle = colour;
@@ -18,7 +19,8 @@ const rounded = (ctx, { x, y, w, h }, r, colour) => {
 };
 
 export class HeadsetPanel {
-    constructor(scene, layerMask) {
+    constructor(scene, layerMask, comfort) {
+        this.comfort = comfort;
         [this.canvas, this.ctx] = blank(W, H);
         this.texture = new DynamicTexture("panel", this.canvas, scene, true, Texture.TRILINEAR_SAMPLINGMODE);
         this.texture.anisotropicFilteringLevel = 4;
@@ -43,7 +45,8 @@ export class HeadsetPanel {
     }
 
     // At eye height in the way one faces.
-    place(x, y, z, turn) {
+    place(x, y, z, turn, scale = 1) {
+        this.mesh.scaling.setAll(scale);
         this.mesh.position.set(x, y, z);
         this.mesh.rotation.y = turn;
         this.mesh.setEnabled(true);
@@ -55,6 +58,7 @@ export class HeadsetPanel {
         this.entry = entry;
         const links = (entry.projectLink || []).length || entry.more;
         this.buttons = [
+            { x: PICTURE.x, y: 870, w: PICTURE.w, h: 80, words: "Help and settings", press: () => this.showHelp() },
             ...(links ? [{ x: TEXT.x, y: 870, w: 560, h: 80, words: "Leave VR and open links", press: () => onLinks(entry) }] : []),
             { x: links ? 1250 : TEXT.x, y: 870, w: 290, h: 80, words: "Close", press: () => this.close() },
         ];
@@ -66,9 +70,16 @@ export class HeadsetPanel {
         img.src = entry.image;
     }
 
+    // Takes the place of an entry when one is open.
     showHelp() {
+        const { x, y, z } = this.mesh.position;
+        const [was, turn, scale] = [this.open, this.mesh.rotation.y, this.mesh.scaling.x];
         this.close();
-        this.buttons = [{ x: 655, y: 850, w: 290, h: 80, words: "Start", press: () => this.close() }];
+        if (was) this.place(x, y, z, turn, scale);
+        this.buttons = [
+            ...CHOICES.map(({ key, words }, i) => ({ x: 50 + i * 420, y: 870, w: 400, h: 80, words: words[+this.comfort[key]], press: () => { this.comfort.change(key); this.showHelp(); } })),
+            { x: 1310, y: 870, w: 240, h: 80, words: "Close", press: () => this.close() },
+        ];
         this.draw();
     }
 
@@ -79,19 +90,19 @@ export class HeadsetPanel {
         if (entry) this.drawEntry(entry); else this.drawHelp();
         for (const b of this.buttons) {
             rounded(ctx, b, 16, b === this.hot ? "#a8803c" : "#26262c");
-            write(ctx, b.words, b.x + b.w / 2, b.y + 21, b.w - 30, 36, { weight: 700, color: "#fff" });
+            write(ctx, b.words, b.x + b.w / 2, b.y + 23, b.w - 20, 33, { weight: 700, color: "#fff" });
         }
         this.texture.update();
     }
 
     drawHelp() {
         const { ctx } = this;
-        write(ctx, "Welcome", W / 2, 90, 1200, 110, { weight: 600, font: SIGN_FONT });
+        write(ctx, "Welcome", W / 2, 50, 1200, 100, { weight: 600, font: SIGN_FONT });
         HELP.forEach(([key, what], i) => {
-            const y = 290 + i * 130;
-            rounded(ctx, { x: 150, y, w: 560, h: 90 }, 16, "#26262c");
-            write(ctx, key, 430, y + 24, 530, 40, { weight: 700, color: "#fff" });
-            write(ctx, what, 770, y + 20, 740, 46, { align: "left", color: "#26262c" });
+            const y = 200 + i * 106;
+            rounded(ctx, { x: 110, y, w: 560, h: 82 }, 16, "#26262c");
+            write(ctx, key, 390, y + 20, 530, 38, { weight: 700, color: "#fff" });
+            write(ctx, what, 720, y + 18, 830, 42, { align: "left", color: "#26262c" });
         });
     }
 

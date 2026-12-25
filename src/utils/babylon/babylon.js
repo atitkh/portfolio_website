@@ -14,6 +14,7 @@ export { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 export { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 export { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 export { CreateGround } from "@babylonjs/core/Meshes/Builders/groundBuilder";
+export { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 export { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
 export { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 export { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
@@ -25,6 +26,7 @@ export { ActionManager } from "@babylonjs/core/Actions/actionManager";
 export { ExecuteCodeAction } from "@babylonjs/core/Actions/directActions";
 export { SceneLoader } from "@babylonjs/core/Loading/sceneLoader";
 // Features that switch themselves on when loaded.
+import "@babylonjs/core/Meshes/instancedMesh"; // copies of a mesh, for hands
 export { Ray } from "@babylonjs/core/Culling/ray"; // and clicking things, which it switches on
 import "@babylonjs/core/Animations/animatable";
 import "@babylonjs/core/Materials/Textures/Loaders/envTextureLoader";
