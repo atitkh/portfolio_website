@@ -15,7 +15,7 @@ export const MAIN = 1; // layer of the visitor's camera
 export const MAP = 2; // layer of the minimap
 const LOADS_AT_ONCE = 6;
 
-export const THEMES = {
+const THEMES = {
     atrium: { wall: "#e4dccd", map: "#e4dccd", light: 1 },
     lenses: { wall: "#28606a", map: "#28606a", light: 1 },
     design: { wall: "#b4623f", map: "#b4623f", light: 1 },

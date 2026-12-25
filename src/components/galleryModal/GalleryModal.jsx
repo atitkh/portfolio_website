@@ -2,6 +2,7 @@ import { ActionIcon, Badge, Button, Group, Image, Modal, ScrollArea, Stack, Text
 import { IconArticle, IconAugmentedReality, IconExternalLink, IconX } from '@tabler/icons-react';
 import React, { Suspense, useState } from 'react'
 import { lazyPage } from '../../utils/lazyPage';
+import { linkName } from '../../utils/links';
 import { GitHub } from '@mui/icons-material';
 import { useMediaQuery } from '@mantine/hooks';
 import { IconPaperclip, IconFileTypePdf, IconBrandYoutube } from '@tabler/icons-react';
@@ -143,15 +144,7 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
                                                     item.includes('youtube.com') || item.includes('youtu.be') ? <IconBrandYoutube /> :
                                                         <IconExternalLink />
                             }>
-                                {item.includes('github.com') ? 'GitHub' :
-                                    item.includes('devpost.com') ? 'Devpost' :
-                                        (item.includes('/pdf?') || item.includes('.pdf')) ? 'View PDF' :
-                                            item.includes('researchgate.net') ? 'ResearchGate' :
-                                                item.includes('ieee.org') ? 'IEEE' :
-                                                    item.includes('youtube.com') || item.includes('youtu.be') ? <IconBrandYoutube /> :
-                                                            item.includes('snapchat.com') ? 'Try on Snapchat' :
-                                                                'Website'
-                                }
+                                {linkName(item)}
                             </Button>
                         ))}
                         {item.more &&

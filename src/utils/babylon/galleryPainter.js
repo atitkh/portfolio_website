@@ -1,7 +1,7 @@
 // Draws the flat things of the VR gallery on canvases: pictures with their backing, posters, clippings, photos, signs and labels.
 // Every display style has a fixed shape, so a room can be built before its pictures have loaded.
 export const SIGN_FONT = "Italiana, Georgia, serif";
-const TEXT_FONT = "'Segoe UI', Ubuntu, Roboto, Arial, sans-serif";
+export const TEXT_FONT = "'Segoe UI', Ubuntu, Roboto, Arial, sans-serif";
 
 export const STYLES = {
     frame: { w: 1.65, h: 2.7, px: 512 },
@@ -110,7 +110,7 @@ function mostly(small, colour) {
 
 // The whole picture. Where its shape leaves room: its own plain edge colour, or a soft enlarged copy of itself.
 // `outdoors` puts see-through artwork in front of the scenery; elsewhere it stays on white paper.
-function picture(ctx, img, x, y, w, h, id, outdoors = false) {
+export function picture(ctx, img, x, y, w, h, id, outdoors = false) {
     if (!img) { ctx.fillStyle = "#26262a"; ctx.fillRect(x, y, w, h); return; }
     ctx.save();
     ctx.beginPath();

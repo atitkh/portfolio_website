@@ -7,8 +7,7 @@ import { Comfort } from "./headsetComfort";
 import { HandModel } from "./headsetHands";
 import { loadController } from "./headsetModels";
 import { entranceOf } from "./galleryPlan";
-import { THEMES } from "./galleryRoom";
-import { HeadsetPanel, SIZE } from "./headsetPanel";
+import { HeadsetPanel, HeadsetTag, SIZE } from "./headsetPanel";
 
 const WALK = 2.2; // metres a second; slower than on screen, which is easier on the stomach
 const TURN = Math.PI / 6;
@@ -85,6 +84,7 @@ export class Headset {
         this.helpDown = { left: false, right: false };
         for (const hand of HANDS) { this.pointAt(hand, null); this.goal[hand] = null; }
         this.showArc(null);
+        this.tag.hide();
         this.comfort.rest();
     }
 
@@ -115,7 +115,7 @@ export class Headset {
             wand.setEnabled(false);
             return [hand, wand];
         }));
-        const light = flat("beam", "#e9c27a", 0.8);
+        const light = flat("beam", "#ffffff", 0.55);
         this.beams = Object.fromEntries(HANDS.map((hand) => {
             const beam = add(CreateBox(`beam.${hand}`, { width: 0.004, height: 0.004, depth: 1 }, scene), light);
             beam.rotationQuaternion = new Quaternion();
@@ -133,11 +133,11 @@ export class Headset {
         this.pointed = { left: null, right: null };
         this.comfort = new Comfort(scene, layerMask);
         this.panel = new HeadsetPanel(scene, layerMask, this.comfort, {
-            rooms: this.plan.rooms.map(({ key, name }) => ({ key, name: name || "Main hall", colour: THEMES[key].map })),
+            rooms: this.plan.rooms.map(({ key, name }) => ({ key, name: name || "Main hall" })),
             here: () => this.roomAt(this.xr.camera.position)?.key,
             visit: (key) => this.visit(key),
             leave: () => this.leave(),
-            links: (entry) => { this.later = entry; this.leave(); },
+            openLink: (url, entry) => this.openLink(url, entry),
             around: (entry) => {
                 // A featured one hangs in two rooms: the one the visitor is in counts
                 const holds = (r) => r?.slots.some((s) => s.entry === entry);
@@ -146,6 +146,7 @@ export class Headset {
                 return { list, at: list.indexOf(entry) };
             },
         });
+        this.tag = new HeadsetTag(scene, layerMask);
         const skin = flat("hand", "#d9dbe3");
         this.hands = Object.fromEntries(HANDS.map((hand) => {
             const model = new HandModel(scene, skin, layerMask);
@@ -207,6 +208,9 @@ export class Headset {
         this.panel.tick(dt);
         this.panel.heat(this.pointed.right?.button || this.pointed.left?.button || null);
         this.tend(dt);
+        const named = !this.panel.open && [this.pointed.right, this.pointed.left].find((what) => what?.box);
+        if (named) this.tag.show(named.bare ? "Pinch" : "Trigger", named.box.metadata.entry.title, named.at, this.xr.camera.position);
+        else this.tag.hide();
 
         // With a single controller that one turns and jumps.
         const turner = sticks.right || sticks.left;
@@ -235,7 +239,7 @@ export class Headset {
         // Only the unseen boxes around displays and walls can be picked, so this stays cheap
         const pick = onPanel ? null : this.scene.pickWithRay(new Ray(from, dir, REACH), (m) => m.isPickable && m.isEnabled());
         const box = pick?.hit && pick.pickedMesh.metadata?.entry ? pick.pickedMesh : null;
-        this.pointAt(hand, onPanel ? { button: onPanel.button, panel: true } : box && { box });
+        this.pointAt(hand, onPanel ? { button: onPanel.button, panel: true } : box && { box, at: pick.pickedPoint, bare });
         const far = onPanel ? onPanel.far : pick?.hit ? pick.distance : REACH;
         if (bare && !onPanel && !box && !this.panel.open) this.goal[hand] = this.floorSpot(from, dir);
         const shown = onPanel || box ? far : Math.min(far, 1.2); // a short stub when there is nothing to open
@@ -275,6 +279,13 @@ export class Headset {
         } else if (this.panel.open) this.panel.close();
         else if (this.goal[hand]) this.jumpTo(this.goal[hand]);
         else if (this.present.bare[hand]) { this.panel.showMenu(); this.standPanel(); } // hands have no menu button
+    }
+
+    // Opens a page beside this one. Where the headset does not allow that, VR ends and the entry's own window offers the same links.
+    openLink(url, entry) {
+        const page = window.open(url, "_blank");
+        if (page) page.opener = null;
+        else { this.later = entry; this.leave(); }
     }
 
     // Without sticks one goes where one points at the floor.
