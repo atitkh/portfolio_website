@@ -1,0 +1,168 @@
+#renderCanvas {
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+}
+
+.vr_bar {
+    position: absolute;
+    top: max(12px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    display: flex;
+    gap: 8px;
+    z-index: 2;
+}
+
+.vr_button {
+    font: 600 14px/1 'Segoe UI', Ubuntu, Roboto, Arial, sans-serif;
+    color: #fff;
+    background: rgba(18, 18, 24, 0.66);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    padding: 10px 16px;
+    text-decoration: none;
+    cursor: pointer;
+    backdrop-filter: blur(6px);
+}
+
+.vr_button:hover {
+    background: rgba(48, 48, 60, 0.8);
+}
+
+.vr_rooms {
+    position: relative;
+}
+
+.vr_menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    min-width: 190px;
+    padding: 6px;
+    background: rgba(18, 18, 24, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 14px;
+}
+
+.vr_menu button {
+    font: 500 15px/1 'Segoe UI', Ubuntu, Roboto, Arial, sans-serif;
+    color: #fff;
+    background: none;
+    border: none;
+    border-radius: 9px;
+    padding: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.vr_menu button:hover,
+.vr_menu button:focus-visible {
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.vr_near {
+    position: absolute;
+    left: 50%;
+    bottom: max(28px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    max-width: 60vw;
+    z-index: 1;
+}
+
+.vr_open {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 15px;
+    line-height: 1.25;
+}
+
+.vr_open kbd {
+    font: 700 13px/1 inherit;
+    color: #111;
+    background: #fff;
+    border-radius: 5px;
+    padding: 4px 7px;
+}
+
+.vr_stick {
+    position: absolute;
+    left: max(26px, env(safe-area-inset-left));
+    bottom: calc(34px + env(safe-area-inset-bottom));
+    width: 128px;
+    height: 128px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.4);
+    background: rgba(18, 18, 24, 0.28);
+    display: grid;
+    place-items: center;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    z-index: 1;
+}
+
+.vr_knob {
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.85);
+    pointer-events: none;
+}
+
+.vr_jump {
+    position: absolute;
+    right: max(30px, env(safe-area-inset-right));
+    bottom: calc(62px + env(safe-area-inset-bottom));
+    width: 66px;
+    height: 66px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.4);
+    background: rgba(18, 18, 24, 0.45);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    z-index: 1;
+}
+
+/* Upright phones: the title goes above the thumbs. */
+@media (pointer: coarse) and (orientation: portrait) {
+    .vr_near {
+        bottom: calc(186px + env(safe-area-inset-bottom));
+        max-width: 86vw;
+    }
+}
+
+.vr_fade {
+    position: absolute;
+    inset: 0;
+    background: #101014;
+    pointer-events: none;
+    transition: opacity 0.2s;
+    z-index: 3;
+}
+
+.vr_failed {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+    color: #fff;
+    background: #16161c;
+    font: 16px/1.5 'Segoe UI', Ubuntu, Roboto, Arial, sans-serif;
+    z-index: 3;
+}
+
+.vr_failed a {
+    color: #7fe0ff;
+}
