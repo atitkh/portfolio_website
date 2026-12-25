@@ -297,10 +297,8 @@ const blank = (w, h) => { const canvas = document.createElement("canvas"); canva
 export function plasterCanvas() {
     const [canvas, ctx] = blank(256, 256);
     const data = ctx.createImageData(256, 256);
-    let seed = 5;
-    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     for (let i = 0; i < data.data.length; i += 4) {
-        const v = 238 + rnd() * 17;
+        const v = 238 + Math.random() * 17;
         data.data.set([v, v, v, 255], i);
     }
     ctx.putImageData(data, 0, 0);
