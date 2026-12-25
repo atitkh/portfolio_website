@@ -563,9 +563,12 @@ export class GalleryRoom {
         const m = RY(a.turn, a.x, a.z);
         const width = a.columns * 1.5 + 0.5;
         const back = "#2b2e39";
-        b.dark.box(width, 3.5, 0.12, 0, 2.15, -0.16, m);
-        for (const y of [0.45, 3.9]) b.black.box(width + 0.16, 0.1, 0.8, 0, y, -0.45, m);
-        for (const s of [-1, 1]) b.black.box(0.08, 3.5, 0.8, s * (width / 2 + 0.04), 2.15, -0.45, m);
+        // The case reaches below the lower shelf, so its name plates stay clear of the bottom edge.
+        const [bottom, top] = [0.2, 3.9];
+        const [tall, middle] = [top - bottom, (top + bottom) / 2];
+        b.dark.box(width, tall, 0.12, 0, middle, -0.16, m);
+        for (const y of [bottom, top]) b.black.box(width + 0.16, 0.1, 0.8, 0, y, -0.45, m);
+        for (const s of [-1, 1]) b.black.box(0.08, tall, 0.8, s * (width / 2 + 0.04), middle, -0.45, m);
         this.text("sign.awards", "Awards", { w: 3, h: 0.5, px: 180, color: "#e9c27a", sign: true, lines: 1, size: 0.85 }, { y: 3.6, z: -0.24 }, m);
         const shelves = [1.98, 0.62];
         for (const y of shelves) {
