@@ -7,7 +7,7 @@ import {
     Vector3, VertexData,
 } from "./babylon";
 import { PORTAL, wallsOf } from "./galleryPlan";
-import { HERO, STYLES, canvasFor, certificateCanvas, floorCanvas, glowCanvas, helpCanvas, paint, plasterCanvas, shadowCanvas, textCanvas } from "./galleryPainter";
+import { HERO, OAK, STONE, STYLES, canvasFor, certificateCanvas, glowCanvas, helpCanvas, paint, plasterCanvas, oakCanvas, shadowCanvas, stoneCanvas, textCanvas } from "./galleryPainter";
 
 // The avatar is twice life size, so the building is too.
 export const SCALE = 2;
@@ -151,7 +151,8 @@ export class GalleryRoom {
         };
         this.mat = {
             wall: baked("wall", plasterCanvas()),
-            floor: this.floorMaterial(),
+            oak: this.floorMaterial("oak", oakCanvas(!this.isMobile)),
+            stone: this.floorMaterial("stone", stoneCanvas(!this.isMobile)),
             shadow: this.patch("shadow", shadowCanvas()),
             glow: this.patch("glow", glowCanvas(), true),
             black: solid("black", "#1b1b1f", { rough: 0.45 }),
@@ -172,12 +173,12 @@ export class GalleryRoom {
         };
     }
 
-    // Boards that let the mirrored room through: more when seen flat, like varnish.
-    floorMaterial() {
-        const m = new StandardMaterial("floor", this.scene);
+    // A floor that lets the mirrored room through: more when seen flat, like varnish.
+    floorMaterial(name, canvas) {
+        const m = new StandardMaterial(name, this.scene);
         m.disableLighting = true;
         m.emissiveColor = Color3.White();
-        m.diffuseTexture = this.texture("floor", floorCanvas(), true);
+        m.diffuseTexture = this.texture(name, canvas, true);
         if (this.mirror) {
             m.alpha = 0.01;
             m.opacityFresnelParameters = new FresnelParameters({ bias: 0.12, power: 0.7, leftColor: new Color3(0.6, 0.6, 0.6), rightColor: new Color3(0.97, 0.97, 0.97) });
@@ -203,7 +204,8 @@ export class GalleryRoom {
     texture(name, canvas, tile = false) {
         const t = new DynamicTexture(name, canvas, this.scene, !this.isMobile || tile, Texture.TRILINEAR_SAMPLINGMODE);
         t.anisotropicFilteringLevel = this.isMobile ? 2 : 8;
-        if (!tile) { t.wrapU = Texture.CLAMP_ADDRESSMODE; t.wrapV = Texture.CLAMP_ADDRESSMODE; }
+        // Drawn textures stretch their edge unless told to repeat
+        t.wrapU = t.wrapV = tile ? Texture.WRAP_ADDRESSMODE : Texture.CLAMP_ADDRESSMODE;
         t.update();
         return t;
     }
@@ -270,7 +272,7 @@ export class GalleryRoom {
         for (const key of Object.keys(b)) {
             const mesh = b[key].mesh(`${room.key}.${key}`, this.scene, this.mat[key], this.root);
             if (!mesh) continue;
-            if (key === "floor") mesh.alphaIndex = 10;
+            if (key === "oak" || key === "stone") mesh.alphaIndex = 10;
             else if (key === "shadow") mesh.alphaIndex = 20;
             else if (key === "glow") mesh.alphaIndex = 25;
             else this.reflect(mesh);
@@ -316,6 +318,7 @@ export class GalleryRoom {
                     // The doorway belongs to the room it leads out of.
                     for (const s of [-1, 1]) b.brass.box(0.09, PORTAL.height, 0.46, s * (PORTAL.width / 2 - 0.045), PORTAL.height / 2, 0, m);
                     b.brass.box(PORTAL.width, 0.09, 0.46, 0, PORTAL.height - 0.045, 0, m);
+                    b.brass.box(PORTAL.width, 0.016, 0.3, 0, 0.004, 0, m); // the sill between two floors
                     const next = this.plan.rooms.find((r) => r !== room && this.meets(room, r, side));
                     if (next) this.text(`sign.${next.key}`, next.name, { w: 4.2, h: 0.62, px: 180, color: room.key === "atrium" ? "#7a5a1e" : "#e9c27a", sign: true, lines: 1, size: 0.8 }, { y: PORTAL.height + 0.52, z: -0.13 }, m);
                 }
@@ -330,8 +333,12 @@ export class GalleryRoom {
 
     floor(room, theme, b, spots) {
         const { x0, x1, z0, z1 } = room;
-        const nx = Math.round((x1 - x0) / 0.6);
-        const nz = Math.round((z1 - z0) / 0.6);
+        const nx = Math.round((x1 - x0) / 0.4);
+        const nz = Math.round((z1 - z0) / 0.4);
+        // Stone in the hall and the arcade, oak elsewhere, laid along the way one walks.
+        const kind = ["atrium", "arcade"].includes(room.key) ? "stone" : "oak";
+        const east = room.wing === "east" || room.wing === "west";
+        const uv = ([x, z]) => (kind === "stone" ? [x / STONE, z / STONE] : east ? [x / OAK[0], z / OAK[1]] : [z / OAK[0], x / OAK[1]]);
         const light = (x, z) => {
             const edge = Math.min(x - x0, x1 - x, z - z0, z1 - z);
             let v = 0.66 - 0.34 * Math.exp(-edge / 0.45);
@@ -349,7 +356,7 @@ export class GalleryRoom {
                 const [a, c] = [x0 + ((x1 - x0) * i) / nx, x0 + ((x1 - x0) * (i + 1)) / nx];
                 const [d, e] = [z0 + ((z1 - z0) * j) / nz, z0 + ((z1 - z0) * (j + 1)) / nz];
                 const at = [[a, d], [c, d], [c, e], [a, e]];
-                b.floor.quad(at.map(([x, z]) => [x, 0, z]), [0, 1, 0], Matrix.Identity(), at.flatMap(([x, z]) => [x / 2.4, z / 2.4]), at.map(([x, z]) => light(x, z)));
+                b[kind].quad(at.map(([x, z]) => [x, 0, z]), [0, 1, 0], Matrix.Identity(), at.flatMap(uv), at.map(([x, z]) => light(x, z)));
             }
         }
     }

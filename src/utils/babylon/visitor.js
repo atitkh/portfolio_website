@@ -126,7 +126,7 @@ export class Visitor {
     letGo() { this.held.clear(); this.stick = { x: 0, y: 0 }; this.pointers.clear(); }
 
     look(dx, dy, rate) {
-        this.yaw -= dx * rate;
+        this.yaw += dx * rate; // drag right to look right
         this.pitch = between(this.pitch + dy * rate * 0.8, PITCH.min, PITCH.max);
         this.sinceLook = 0;
     }

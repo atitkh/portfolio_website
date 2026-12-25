@@ -253,41 +253,91 @@ export function certificateCanvas(award) {
     return canvas;
 }
 
-// Oak boards, drawn once and repeated.
-export function floorCanvas() {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 1024;
-    const ctx = canvas.getContext("2d");
-    let seed = 7;
-    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-    const rows = 8;
-    const h = 1024 / rows;
+// Smooth noise, 0 to 1.
+function noiseMaker(seed) {
+    const hash = (x, y) => { let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + seed; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };
+    return (x, y) => {
+        const [i, j] = [Math.floor(x), Math.floor(y)];
+        let [u, v] = [x - i, y - j];
+        u = u * u * (3 - 2 * u);
+        v = v * v * (3 - 2 * v);
+        const [a, b] = [hash(i, j), hash(i + 1, j)];
+        const [c, d] = [hash(i, j + 1), hash(i + 1, j + 1)];
+        return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+    };
+}
+const mix = (a, b, t) => a + (b - a) * t;
+
+// Oak boards of 15 cm, laid in a running bond of uneven lengths. Repeats without a seam: OAK metres along the boards and across them.
+export const OAK = [4.8, 2.4];
+export function oakCanvas(fine = true) {
+    const [W, H] = fine ? [2048, 1024] : [1024, 512];
+    const [canvas, ctx] = blank(W, H);
+    const data = ctx.createImageData(W, H);
+    const noise = noiseMaker(11);
+    const rows = 16;
+    const perMetre = W / OAK[0];
+    const [light, dark] = [[176, 143, 106], [118, 87, 60]];
     for (let r = 0; r < rows; r++) {
-        const shift = rnd() * 512;
-        for (let c = -1; c < 3; c++) {
-            const x = c * 512 + shift;
-            const l = 38 + rnd() * 13;
-            for (const at of [x, x - 1536]) {
-                ctx.fillStyle = `hsl(25, 36%, ${l}%)`;
-                ctx.fillRect(at, r * h, 512, h);
-            }
-            for (let k = 0; k < 26; k++) {
-                const y = r * h + rnd() * h;
-                ctx.strokeStyle = `rgba(${rnd() > 0.5 ? "20,10,4" : "190,140,95"},${0.05 + rnd() * 0.07})`;
-                ctx.lineWidth = 1 + rnd() * 2;
-                for (const at of [x, x - 1536]) {
-                    ctx.beginPath();
-                    ctx.moveTo(at, y);
-                    ctx.bezierCurveTo(at + 170, y + 3, at + 340, y - 3, at + 512, y);
-                    ctx.stroke();
+        // Three boards a row; the joints of neighbouring rows stay well apart.
+        const start = ((r * 0.382) % 1) * (W / 3);
+        const joints = [0, 1, 2].map((k) => Math.round(start + (k * W) / 3 + (noise(r * 7.3, k * 3.1) - 0.5) * W * 0.12));
+        const [top, bottom] = [Math.round((r * H) / rows), Math.round(((r + 1) * H) / rows)];
+        joints.forEach((from, k) => {
+            const to = k < 2 ? joints[k + 1] : joints[0] + W;
+            const id = r * 3 + k;
+            const tone = noise(id * 5.17, 0.5) * 0.34;
+            const [sx, sy] = [id * 13.7, id * 7.9];
+            for (let y = top; y < bottom; y++) {
+                const across = (y - top) / (bottom - top);
+                const edge = Math.min(y - top, bottom - 1 - y);
+                for (let px = from; px < to; px++) {
+                    const along = (px - from) / perMetre;
+                    // Growth rings, drawn out along the board; then fine fibres and pores.
+                    const bend = noise(sx + along * 0.9, sy + across * 1.6) * 2.4;
+                    const ring = 0.5 + 0.5 * Math.sin((across * 3.2 + bend) * 6.283);
+                    const fibre = noise(sx + along * 5, sy + across * 42);
+                    const pore = noise(sx + along * 16, sy + across * 70) > 0.8 ? 0.1 : 0;
+                    let t = 0.16 + tone + ring * 0.2 + fibre * 0.2 + pore;
+                    let shade = 1;
+                    const joint = Math.min(px - from, to - 1 - px);
+                    if (edge < 1 || joint < 1) shade = 0.42;
+                    else if (edge < 2 || joint < 2) shade = 0.82;
+                    t = Math.min(1, t);
+                    const at = (y * W + (px % W)) * 4;
+                    for (let c = 0; c < 3; c++) data.data[at + c] = mix(light[c], dark[c], t) * shade;
+                    data.data[at + 3] = 255;
                 }
             }
-            ctx.fillStyle = "rgba(15,8,4,0.55)";
-            for (const at of [x, x - 1536]) ctx.fillRect(at, r * h, 2, h);
-        }
-        ctx.fillStyle = "rgba(15,8,4,0.55)";
-        ctx.fillRect(0, r * h, 1024, 2);
+        });
     }
+    ctx.putImageData(data, 0, 0);
+    return canvas;
+}
+
+// Large honed limestone tiles, 1.2 m, for the halls.
+export const STONE = 2.4;
+export function stoneCanvas(fine = true) {
+    const N = fine ? 1024 : 512;
+    const [canvas, ctx] = blank(N, N);
+    const data = ctx.createImageData(N, N);
+    const noise = noiseMaker(29);
+    const half = N / 2;
+    for (let y = 0; y < N; y++) {
+        for (let x = 0; x < N; x++) {
+            const [i, j] = [x < half ? 0 : 1, y < half ? 0 : 1];
+            const [u, v] = [(x % half) / half, (y % half) / half];
+            const [sx, sy] = [i * 31.7 + j * 11.3, j * 23.9 + i * 5.1];
+            const cloud = noise(sx + u * 3, sy + v * 3) * 0.5 + noise(sx + u * 9, sy + v * 9) * 0.3 + noise(sx + u * 40, sy + v * 40) * 0.2;
+            const vein = Math.abs(noise(sx + u * 2.2 + cloud * 1.6, sy + v * 3.1) - 0.5);
+            let l = 196 + (cloud - 0.5) * 34 + (i ^ j ? -5 : 3) - (vein < 0.018 ? 14 * (1 - vein / 0.018) : 0);
+            const edge = Math.min(x % half, y % half, half - 1 - (x % half), half - 1 - (y % half));
+            if (edge < 1) l *= 0.62;
+            else if (edge < 2) l *= 0.9;
+            data.data.set([l, l * 0.965, l * 0.9, 255], (y * N + x) * 4);
+        }
+    }
+    ctx.putImageData(data, 0, 0);
     return canvas;
 }
 
