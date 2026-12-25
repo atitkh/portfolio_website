@@ -25,7 +25,7 @@ export { ActionManager } from "@babylonjs/core/Actions/actionManager";
 export { ExecuteCodeAction } from "@babylonjs/core/Actions/directActions";
 export { SceneLoader } from "@babylonjs/core/Loading/sceneLoader";
 // Features that switch themselves on when loaded.
-import "@babylonjs/core/Culling/ray"; // clicking things
+export { Ray } from "@babylonjs/core/Culling/ray"; // and clicking things, which it switches on
 import "@babylonjs/core/Animations/animatable";
 import "@babylonjs/core/Materials/Textures/Loaders/envTextureLoader";
 import "@babylonjs/loaders/glTF/2.0/glTFLoader";

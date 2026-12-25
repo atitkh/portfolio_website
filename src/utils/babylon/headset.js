@@ -1,8 +1,9 @@
 // The gallery in a headset (WebXR). Loaded only where a headset is present. Left stick walks, right stick turns in steps, and pushed forward it
-// aims a jump to another spot. Walls stop both, with the same collisions as on screen (walker.js). One unit of the scene is one metre.
+// aims a jump to another spot. The trigger, or a pinch of the hand, opens what one points at. Walls stop the moves, with the same collisions as on screen (walker.js). One unit of the scene is one metre.
 import { WebXRExperienceHelper } from "@babylonjs/core/XR/webXRExperienceHelper";
 import { WebXRState } from "@babylonjs/core/XR/webXRTypes";
-import { Color3, CreateBox, CreateCylinder, CreateGround, Quaternion, StandardMaterial, TransformNode, Vector3 } from "./babylon";
+import { Color3, CreateBox, CreateCylinder, CreateGround, Quaternion, Ray, StandardMaterial, TransformNode, Vector3 } from "./babylon";
+import { HeadsetPanel } from "./headsetPanel";
 
 const WALK = 2.2; // metres a second; slower than on screen, which is easier on the stomach
 const TURN = Math.PI / 6;
@@ -10,6 +11,7 @@ const DEAD = 0.18; // sticks never rest exactly at zero
 const ARC = { speed: 6.5, gravity: 9.8, step: 0.06, dots: 22 };
 const GOOD = "#6fe3a5";
 const BAD = "#ff6b5e";
+const REACH = 9; // how far one can point
 
 export class Headset {
     // Null when the browser refuses after all.
@@ -34,9 +36,12 @@ export class Headset {
         xr.onStateChangedObservable.add((state) => {
             if (state !== WebXRState.NOT_IN_XR || !this.inside) return;
             this.inside = false;
+            this.panel.close();
+            for (const hand of ["left", "right"]) this.pointAt(hand, null);
             this.parts.setEnabled(false);
             const { x, z } = xr.camera.position;
-            this.onLeave({ x, z, facing: this.heading });
+            this.onLeave({ x, z, facing: this.heading }, this.later);
+            this.later = null;
         });
         this.build(layerMask);
     }
@@ -46,6 +51,9 @@ export class Headset {
         await this.xr.enterXRAsync("immersive-vr", "local-floor");
         this.inside = true;
         this.parts.setEnabled(true);
+        // The trigger of a controller and the pinch of a hand both arrive as this
+        this.xr.sessionManager.session.addEventListener("select", (e) => this.press(e.inputSource.handedness));
+        this.greet = this.greeted ? 0 : 0.7; // seconds, until the headset knows where it is
     }
 
     leave() { return this.xr.exitXRAsync(); }
@@ -77,6 +85,15 @@ export class Headset {
             wand.setEnabled(false);
             return [hand, wand];
         }));
+        const light = flat("beam", "#fff3dc", 0.75);
+        this.beams = Object.fromEntries(["left", "right"].map((hand) => {
+            const beam = add(CreateBox(`beam.${hand}`, { width: 0.004, height: 0.004, depth: 1 }, scene), light);
+            beam.rotationQuaternion = new Quaternion();
+            beam.setEnabled(false);
+            return [hand, beam];
+        }));
+        this.pointed = { left: null, right: null };
+        this.panel = new HeadsetPanel(scene, layerMask);
         this.arcMaterial = flat("arc", GOOD, 0.9);
         this.arc = Array.from({ length: ARC.dots }, () => add(CreateBox("arc", { size: 0.022 }, scene), this.arcMaterial));
         this.spot = new TransformNode("spot", scene);
@@ -99,22 +116,87 @@ export class Headset {
         const sticks = {};
         for (const source of session.inputSources) {
             const wand = this.wands[source.handedness];
-            if (!wand || !source.gripSpace) continue;
-            const pose = frame.getPose(source.gripSpace, referenceSpace);
-            if (pose) {
+            if (!wand) continue;
+            const held = source.gripSpace && !source.hand && frame.getPose(source.gripSpace, referenceSpace);
+            if (held) {
                 seen.add(source.handedness);
-                this.follow(wand, pose.transform);
+                this.follow(wand, held.transform);
             }
-            const axes = source.gamepad?.axes;
-            if (axes?.length >= 4) sticks[source.handedness] = { x: axes[2], y: axes[3], source };
+            const ray = source.handedness === this.aim ? null : frame.getPose(source.targetRaySpace, referenceSpace);
+            this.point(source.handedness, ray?.transform);
+            // Controllers with a touchpad put its two axes before those of the stick
+            const axes = source.gamepad?.axes || [];
+            if (axes.length >= 2) sticks[source.handedness] = { x: axes[axes.length >= 4 ? 2 : 0], y: axes[axes.length >= 4 ? 3 : 1], source };
         }
-        for (const hand of ["left", "right"]) this.wands[hand].setEnabled(seen.has(hand));
+        const here = new Set([...session.inputSources].map((s) => s.handedness));
+        for (const hand of ["left", "right"]) {
+            this.wands[hand].setEnabled(seen.has(hand));
+            if (!here.has(hand)) this.point(hand, null);
+        }
+        this.panel.heat(this.pointed.right?.button || this.pointed.left?.button || null);
+        this.tend(dt);
 
         // With a single controller that one turns and jumps.
         const turner = sticks.right || sticks.left;
         if (sticks.right && sticks.left) this.walk(sticks.left, dt);
         if (turner) this.steer(turner, frame, referenceSpace);
         else if (this.aim) this.showArc((this.aim = null));
+    }
+
+    /* ---------- pointing and opening ---------- */
+
+    point(hand, pose) {
+        const beam = this.beams[hand];
+        beam.setEnabled(Boolean(pose));
+        if (!pose) { this.pointAt(hand, null); return; }
+        this.follow(beam, pose);
+        const from = beam.position.clone();
+        const dir = Vector3.Forward().applyRotationQuaternion(beam.rotationQuaternion);
+        const onPanel = this.panel.hit(from, dir);
+        // Only the unseen boxes around displays and walls can be picked, so this stays cheap
+        const pick = onPanel ? null : this.scene.pickWithRay(new Ray(from, dir, REACH), (m) => m.isPickable && m.isEnabled());
+        const box = pick?.hit && pick.pickedMesh.metadata?.entry ? pick.pickedMesh : null;
+        this.pointAt(hand, onPanel ? { button: onPanel.button, panel: true } : box && { box });
+        const far = onPanel ? onPanel.far : pick?.hit ? pick.distance : REACH;
+        const shown = onPanel || box ? far : Math.min(far, 1.2); // a short stub when there is nothing to open
+        beam.position.addInPlace(dir.scale(shown / 2));
+        beam.scaling.z = shown;
+    }
+
+    pointAt(hand, what) {
+        const before = this.pointed[hand]?.box;
+        this.pointed[hand] = what;
+        if (before === what?.box) return;
+        const other = this.pointed[hand === "left" ? "right" : "left"]?.box;
+        if (before && before !== other) before.metadata.grow(false);
+        what?.box?.metadata.grow(true);
+    }
+
+    press(hand) {
+        const at = this.pointed[hand];
+        if (at?.panel) at.button?.press();
+        else if (at?.box) {
+            this.panel.showEntry(at.box.metadata.entry, (entry) => { this.later = entry; this.leave(); });
+            this.standPanel();
+        } else this.panel.close();
+    }
+
+    // In front of the visitor, nearer when a wall or a display is in the way.
+    standPanel() {
+        const { x, y, z } = this.xr.camera.position;
+        const dir = { x: Math.sin(this.heading), y: 0, z: Math.cos(this.heading) };
+        const far = Math.max(0.7, this.walker.sight({ x, y, z }, dir, 1.6, 0.15));
+        this.panel.place(x + dir.x * far, Math.max(0.9, y - 0.1), z + dir.z * far, this.heading);
+    }
+
+    tend(dt) {
+        if (this.greet > 0 && (this.greet -= dt) <= 0) {
+            this.greeted = true;
+            this.panel.showHelp();
+            this.standPanel();
+        }
+        const { x, z } = this.xr.camera.position;
+        if (this.panel.open && Math.hypot(this.panel.mesh.position.x - x, this.panel.mesh.position.z - z) > 3.5) this.panel.close();
     }
 
     // The way one faces, seen from above. Kept while looking straight up or down.

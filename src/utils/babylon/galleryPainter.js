@@ -1,6 +1,6 @@
 // Draws the flat things of the VR gallery on canvases: pictures with their backing, posters, clippings, photos, signs and labels.
 // Every display style has a fixed shape, so a room can be built before its pictures have loaded.
-const SIGN_FONT = "Italiana, Georgia, serif";
+export const SIGN_FONT = "Italiana, Georgia, serif";
 const TEXT_FONT = "'Segoe UI', Ubuntu, Roboto, Arial, sans-serif";
 
 export const STYLES = {
@@ -33,7 +33,7 @@ function wrap(ctx, text, width, maxLines) {
     return cut;
 }
 
-function write(ctx, text, x, y, width, size, { lines = 1, weight = 400, font = TEXT_FONT, color = "#1d1d1f", align = "center", leading = 1.22 } = {}) {
+export function write(ctx, text, x, y, width, size, { lines = 1, weight = 400, font = TEXT_FONT, color = "#1d1d1f", align = "center", leading = 1.22 } = {}) {
     ctx.font = `${weight} ${size}px ${font}`;
     ctx.fillStyle = color;
     ctx.textAlign = align;
@@ -341,7 +341,7 @@ export function stoneCanvas(fine = true) {
     return canvas;
 }
 
-const blank = (w, h) => { const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; return [canvas, canvas.getContext("2d")]; };
+export const blank = (w, h) => { const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; return [canvas, canvas.getContext("2d")]; };
 
 // Fine plaster, almost white: the wall colour comes from the vertex colours.
 export function plasterCanvas() {

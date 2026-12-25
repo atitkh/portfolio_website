@@ -557,6 +557,7 @@ export class GalleryRoom {
         box.actionManager = new ActionManager(this.scene);
         const size = targets.map((t) => t.scaling.clone());
         const grow = (f) => () => targets.forEach((t, n) => { t.scaling = size[n].scale(f); });
+        box.metadata = { entry, grow: (on) => grow(on ? 1.03 : 1)() }; // for the headset, which has no mouse
         box.actionManager.registerAction(new ExecuteCodeAction(ActionManager.OnPickTrigger, () => this.onOpen(entry)));
         box.actionManager.registerAction(new ExecuteCodeAction(ActionManager.OnPointerOverTrigger, grow(1.03)));
         box.actionManager.registerAction(new ExecuteCodeAction(ActionManager.OnPointerOutTrigger, grow(1)));

@@ -106,7 +106,7 @@ class MainScene extends Component {
         }
     };
 
-    leaveHeadset = (place) => {
+    leaveHeadset = (place, entry) => {
         if (this.gone) return;
         this.inHeadset = false;
         this.room.reflections(true);
@@ -115,6 +115,7 @@ class MainScene extends Component {
         this.scene.activeCameras = [this.visitor.camera, this.mapCamera];
         this.visitor.pause(Boolean(this.props.paused));
         this.onResize();
+        if (entry) this.open(entry); // its links were asked for
     };
 
     frame = () => {
