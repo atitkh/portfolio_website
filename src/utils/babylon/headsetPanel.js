@@ -32,6 +32,8 @@ export class HeadsetPanel {
         this.mesh = CreatePlane("panel", { width: SIZE.w, height: SIZE.h }, scene);
         Object.assign(this.mesh, { material: m, layerMask, isPickable: false });
         this.buttons = [];
+        this.inward = new Matrix(); // from the room to the board; it stands still
+        [this.from, this.along] = [new Vector3(), new Vector3()];
         this.close();
     }
 
@@ -51,6 +53,7 @@ export class HeadsetPanel {
         this.mesh.rotation.y = turn;
         this.mesh.setEnabled(true);
         this.mesh.computeWorldMatrix(true);
+        this.mesh.getWorldMatrix().invertToRef(this.inward);
     }
 
     showEntry(entry, onLinks) {
@@ -125,9 +128,9 @@ export class HeadsetPanel {
     // Where a ray meets the board: how far, and the button there. Null when it passes by.
     hit(from, dir) {
         if (!this.open) return null;
-        const inward = Matrix.Invert(this.mesh.getWorldMatrix());
-        const o = Vector3.TransformCoordinates(from, inward);
-        const d = Vector3.TransformNormal(dir, inward);
+        const { from: o, along: d } = this;
+        Vector3.TransformCoordinatesToRef(from, this.inward, o);
+        Vector3.TransformNormalToRef(dir, this.inward, d);
         if (Math.abs(d.z) < 1e-6) return null;
         const far = -o.z / d.z;
         const [x, y] = [o.x + d.x * far, o.y + d.y * far];

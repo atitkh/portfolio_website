@@ -7,10 +7,11 @@ const BONES = FINGERS.flatMap((finger) => {
     return joints.map((joint, i) => [i ? joints[i - 1] : "wrist", joint]);
 });
 
+const way = new Vector3(); // used again for every bone
+
 export class HandModel {
     constructor(scene, material, layerMask) {
         this.root = new TransformNode("hand", scene);
-        this.where = new Map();
         const first = (mesh) => { Object.assign(mesh, { material, layerMask, isPickable: false, alwaysSelectAsActiveMesh: true, parent: this.root }); mesh.isVisible = false; return mesh; };
         const ball = first(CreateSphere("joint", { diameter: 2, segments: 6 }, scene));
         const bar = first(CreateBox("bone", { size: 1 }, scene));
@@ -31,7 +32,7 @@ export class HandModel {
         }
         for (const { start, end, mesh } of this.bones) {
             const [a, b] = [this.joints.get(start), this.joints.get(end)];
-            const way = b.position.subtract(a.position);
+            b.position.subtractToRef(a.position, way);
             const length = way.length();
             if (length < 1e-4) continue;
             Vector3.CenterToRef(a.position, b.position, mesh.position);

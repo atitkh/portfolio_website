@@ -59,6 +59,11 @@ export class Comfort {
         return mesh;
     }
 
+    rest() {
+        this.dark = 0;
+        this.mesh.setEnabled(false);
+    }
+
     update(camera, moving, dt) {
         const want = moving && this.edges ? 1 : 0;
         this.dark += (want - this.dark) * (1 - Math.exp(-9 * dt));

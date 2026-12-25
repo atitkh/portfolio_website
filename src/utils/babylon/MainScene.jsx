@@ -80,6 +80,7 @@ class MainScene extends Component {
         if (!navigator.xr || !(await navigator.xr.isSessionSupported?.("immersive-vr"))) return;
         const { Headset } = await import("./headset");
         const headset = this.gone ? null : await Headset.create(this.scene, { plan: this.plan, walker: this.visitor.walker, layerMask: MAIN, onLeave: this.leaveHeadset });
+        if (this.gone) headset?.dispose();
         if (!headset || this.gone) return;
         this.headset = headset;
         this.setState({ headset: true });

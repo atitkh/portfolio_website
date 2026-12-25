@@ -15,8 +15,9 @@ const PANEL = { ...SIZE, far: 1.6 }; // metres in front of the eyes
 const HAND_REACH = 7; // how far bare hands can jump
 const DEAD = 0.18; // sticks never rest exactly at zero
 const ARC = { speed: 6.5, gravity: 9.8, step: 0.06, dots: 22 };
-const GOOD = "#6fe3a5";
-const BAD = "#ff6b5e";
+const GOOD = Color3.FromHexString("#6fe3a5");
+const BAD = Color3.FromHexString("#ff6b5e");
+const HANDS = ["left", "right"];
 const REACH = 9; // how far one can point
 
 export class Headset {
@@ -33,6 +34,7 @@ export class Headset {
         Object.assign(this, { scene, xr, plan, walker, onLeave, layerMask });
         this.models = {};
         this.inside = false;
+        this.present = { held: {}, bare: {}, here: {} }; // by hand, filled anew every frame
         this.heading = 0;
         this.turned = false;
         this.aim = null; // the hand that aims a jump
@@ -44,8 +46,7 @@ export class Headset {
             if (state !== WebXRState.NOT_IN_XR || !this.inside) return;
             this.inside = false;
             this.panel.close();
-            this.comfort.mesh.setEnabled(false);
-            for (const hand of ["left", "right"]) this.pointAt(hand, null);
+            this.rest();
             this.parts.setEnabled(false);
             const { x, z } = xr.camera.position;
             this.onLeave({ x, z, facing: this.heading }, this.later);
@@ -56,15 +57,33 @@ export class Headset {
 
     // Has to run straight from a click. The scene's active camera says where one starts.
     async enter() {
-        await this.xr.enterXRAsync("immersive-vr", "local-floor", undefined, { optionalFeatures: ["hand-tracking"] });
+        const { sessionManager } = this.xr;
+        try {
+            await this.xr.enterXRAsync("immersive-vr", "local-floor", undefined, { optionalFeatures: ["hand-tracking"] });
+            if (this.gone) throw new Error("The page was left before VR had started");
+        } catch (err) {
+            // Ended directly: the engine only leaves a session that is fully running
+            await sessionManager.session?.end().catch(() => { });
+            throw err;
+        }
         this.inside = true;
         this.parts.setEnabled(true);
         // The trigger of a controller and the pinch of a hand both arrive as this
-        this.xr.sessionManager.session.addEventListener("select", (e) => this.press(e.inputSource.handedness));
+        sessionManager.session.addEventListener("select", (e) => this.press(e.inputSource.handedness));
         this.greet = this.greeted ? 0 : 0.7; // seconds, until the headset knows where it is
     }
 
     leave() { return this.xr.exitXRAsync(); }
+
+    // Nothing half done is kept for the next visit.
+    rest() {
+        this.aim = null;
+        this.turned = false;
+        this.helpDown = { left: false, right: false };
+        for (const hand of HANDS) { this.pointAt(hand, null); this.goal[hand] = null; }
+        this.showArc(null);
+        this.comfort.rest();
+    }
 
     build(layerMask) {
         const { scene } = this;
@@ -81,7 +100,7 @@ export class Headset {
             return mesh;
         };
         const [grip, tip] = [flat("wand", "#2b2d36"), flat("wand.tip", "#e9c27a")];
-        this.wands = Object.fromEntries(["left", "right"].map((hand) => {
+        this.wands = Object.fromEntries(HANDS.map((hand) => {
             const wand = new TransformNode(`wand.${hand}`, scene);
             wand.parent = this.parts;
             wand.rotationQuaternion = new Quaternion();
@@ -94,7 +113,7 @@ export class Headset {
             return [hand, wand];
         }));
         const light = flat("beam", "#fff3dc", 0.75);
-        this.beams = Object.fromEntries(["left", "right"].map((hand) => {
+        this.beams = Object.fromEntries(HANDS.map((hand) => {
             const beam = add(CreateBox(`beam.${hand}`, { width: 0.004, height: 0.004, depth: 1 }, scene), light);
             beam.rotationQuaternion = new Quaternion();
             beam.setEnabled(false);
@@ -104,13 +123,14 @@ export class Headset {
         this.comfort = new Comfort(scene, layerMask);
         this.panel = new HeadsetPanel(scene, layerMask, this.comfort);
         const skin = flat("hand", "#d9dbe3");
-        this.hands = Object.fromEntries(["left", "right"].map((hand) => {
+        this.hands = Object.fromEntries(HANDS.map((hand) => {
             const model = new HandModel(scene, skin, layerMask);
             model.root.parent = this.parts;
             return [hand, model];
         }));
+        this.helpDown = { left: false, right: false };
         this.goal = { left: null, right: null }; // where a bare hand points at the floor
-        this.arcMaterial = flat("arc", GOOD, 0.9);
+        this.arcMaterial = flat("arc", "#6fe3a5", 0.9);
         this.arc = Array.from({ length: ARC.dots }, () => add(CreateBox("arc", { size: 0.022 }, scene), this.arcMaterial));
         this.spot = new TransformNode("spot", scene);
         this.spot.parent = this.parts;
@@ -124,27 +144,28 @@ export class Headset {
 
     update(seconds) {
         const { session, currentFrame: frame, referenceSpace } = this.xr.sessionManager;
-        if (!this.inside || !frame) return;
+        if (!this.inside || !frame || !referenceSpace) return;
         const dt = Math.min(seconds, 0.1);
         this.look();
 
-        const seen = new Set();
-        const bare = new Set();
-        this.moving = false;
         const sticks = {};
+        const { held, bare, here } = this.present;
+        for (const hand of HANDS) held[hand] = bare[hand] = here[hand] = false;
+        this.moving = false;
         for (const source of session.inputSources) {
             const wand = this.wands[source.handedness];
             if (!wand) continue;
-            const held = source.gripSpace && !source.hand && frame.getPose(source.gripSpace, referenceSpace);
-            if (held) {
-                seen.add(source.handedness);
-                this.follow(wand, held.transform);
+            here[source.handedness] = true;
+            const grip = source.gripSpace && !source.hand && frame.getPose(source.gripSpace, referenceSpace);
+            if (grip) {
+                held[source.handedness] = true;
+                this.follow(wand, grip.transform);
                 this.dress(source);
             }
             const ray = source.handedness === this.aim ? null : frame.getPose(source.targetRaySpace, referenceSpace);
             this.point(source.handedness, ray?.transform, Boolean(source.hand));
             if (source.hand) {
-                bare.add(source.handedness);
+                bare[source.handedness] = true;
                 this.hands[source.handedness].update(frame, source.hand, referenceSpace);
                 continue;
             }
@@ -153,11 +174,10 @@ export class Headset {
             const axes = source.gamepad?.axes || [];
             if (axes.length >= 2) sticks[source.handedness] = { x: axes[axes.length >= 4 ? 2 : 0], y: axes[axes.length >= 4 ? 3 : 1], source };
         }
-        const here = new Set([...session.inputSources].map((s) => s.handedness));
-        for (const hand of ["left", "right"]) {
-            this.wands[hand].setEnabled(seen.has(hand));
-            if (!bare.has(hand)) this.hands[hand].hide();
-            if (!here.has(hand)) this.point(hand, null);
+        for (const hand of HANDS) {
+            this.wands[hand].setEnabled(held[hand]);
+            if (!bare[hand]) this.hands[hand].hide();
+            if (!here[hand]) this.point(hand, null);
         }
         this.panel.heat(this.pointed.right?.button || this.pointed.left?.button || null);
         this.tend(dt);
@@ -226,11 +246,11 @@ export class Headset {
     // The lower button of either controller brings the help and settings back.
     help({ handedness, gamepad }) {
         const down = Boolean(gamepad?.buttons[4]?.pressed);
-        if (down && !this.helpDown?.[handedness]) {
+        if (down && !this.helpDown[handedness]) {
             if (this.panel.open && !this.panel.entry) this.panel.close();
             else { this.panel.showHelp(); this.standPanel(); }
         }
-        this.helpDown = { ...this.helpDown, [handedness]: down };
+        this.helpDown[handedness] = down;
     }
 
     // In front of the visitor. With something in the way of its middle or its sides it comes nearer and gets smaller, so it looks the same.
@@ -303,6 +323,8 @@ export class Headset {
     }
 
     steer({ x, y, source }, frame, space, dt) {
+        // The controller that was aiming is gone: the other one does not finish its jump
+        if (this.aim && this.aim !== source.handedness) { this.aim = null; this.showArc(null); }
         if (this.aim) {
             const pose = frame.getPose(source.targetRaySpace, space);
             if (pose) this.showArc(this.throwArc(pose.transform));
@@ -371,13 +393,13 @@ export class Headset {
         this.spot.setEnabled(Boolean(at));
         if (!at) return;
         this.spot.position.set(at.x, 0.02, at.z);
-        this.arcMaterial.emissiveColor = Color3.FromHexString(GOOD);
+        this.arcMaterial.emissiveColor = GOOD;
     }
 
     showArc(path) {
         this.landing = path?.good ? path.points[path.points.length - 1] : null;
         this.showSpot(this.landing);
-        if (path) this.arcMaterial.emissiveColor = Color3.FromHexString(path.good ? GOOD : BAD);
+        if (path) this.arcMaterial.emissiveColor = path.good ? GOOD : BAD;
         this.arc.forEach((dot, i) => {
             dot.setEnabled(Boolean(path));
             if (!path) return;
@@ -390,6 +412,7 @@ export class Headset {
 
     dispose() {
         this.gone = true;
+        this.xr.camera.compensateOnFirstFrame = false; // else the engine looks for the page's camera, which is gone too
         this.xr.dispose();
     }
 }
