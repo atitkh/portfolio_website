@@ -67,7 +67,7 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
                     {/* The running lens takes the place of the picture */}
                     {lensID && startAR ? (
                         <Suspense fallback={null}>
-                            <SnapAR lensID={lensID} snapLink={projectLink.find((link) => link.includes('snapchat.com'))} />
+                            <SnapAR lensID={lensID} snapLink={(projectLink || []).find((link) => link.includes('snapchat.com'))} />
                         </Suspense>
                     ) : (
                         <Image
@@ -124,7 +124,7 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
                             }
                         </Text>
 
-                        {lensID &&
+                        {lensID && !startAR &&
                             // <Button component="a" href={`/snapar/${lensID}`} target='_blank' variant="filled" size='md' radius={'md'} style={{ marginTop: '0.5rem' }} leftIcon={<IconExternalLink />}>
                             //     Try on Browser
                             // </Button>
@@ -133,7 +133,7 @@ function GalleryModal({ key, item, lensID, opened, onClose, image, video, title,
                             </Button>
                         }
 
-                        {projectLink.map((item, index) => (
+                        {(projectLink || []).map((item, index) => (
                             <Button key={index} component="a" href={item} target='_blank' variant="filled" size='md' radius={'md'} style={{ marginTop: '0.5rem' }} leftIcon={
                                 item.includes('github.com') ? <GitHub /> :
                                     item.includes('devpost.com') ? <IconPaperclip /> :

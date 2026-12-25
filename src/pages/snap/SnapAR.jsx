@@ -35,6 +35,12 @@ async function openCamera(video) {
     return navigator.mediaDevices.getUserMedia({ video });
 }
 
+// Some browsers leave out which way a camera points; its name often tells.
+const facesUser = (track) => {
+    const { facingMode } = track.getSettings();
+    return facingMode ? facingMode === 'user' : /front|user/i.test(track.label);
+};
+
 const MESSAGES = {
     LegalError: "Lenses need your OK to Snap's terms before they can start.",
     NotAllowedError: 'The camera is blocked. Allow it for this site in your browser, then try again.',
@@ -64,6 +70,8 @@ function SnapAR({ lensID: given, snapLink }) {
         let session = null;
         let stream = null;
         let canvas = null;
+        let latest = 0;
+        let busy = Promise.resolve();
 
         const close = () => {
             switchTo.current = null;
@@ -82,20 +90,28 @@ function SnapAR({ lensID: given, snapLink }) {
             setFailed(messageFor(error));
         };
 
-        const show = async (video) => {
+        const swap = async (video) => {
             stop(stream); // phones open one camera at a time
             const opened = await openCamera(video);
             if (gone || !session) return stop(opened);
             stream = opened;
-            const { facingMode, deviceId } = stream.getVideoTracks()[0].getSettings();
-            const front = facingMode === 'user';
+            const [track] = stream.getVideoTracks();
+            const front = facesUser(track);
             const source = createMediaStreamSource(stream, { cameraType: front ? 'front' : 'back' });
             await session.setSource(source);
             if (gone || !session) return undefined;
             await source.setRenderSize(WIDTH, HEIGHT);
+            if (gone || !session) return undefined;
             if (front) source.setTransform(Transform2D.MirrorX);
-            setCamera(deviceId || '');
+            setCamera(track.getSettings().deviceId || '');
             return session.play();
+        };
+        // One camera after the other; of several quick choices only the last one counts.
+        const show = (video) => {
+            const mine = ++latest;
+            const job = busy.then(() => (mine === latest && !gone && session ? swap(video) : undefined));
+            busy = job.catch(() => { });
+            return job;
         };
 
         const start = async () => {
@@ -128,8 +144,10 @@ function SnapAR({ lensID: given, snapLink }) {
 
         setFailed(null);
         setRunning(false);
+        // The pressed button is gone; without this Escape would not close the entry window.
+        box.current.focus({ preventScroll: true });
         start().catch(fail).finally(() => {
-            // Snap's own window takes the focus; without it Escape would not close the entry window.
+            // Snap's own window takes the focus away
             if (!gone && document.activeElement === document.body) box.current?.focus({ preventScroll: true });
         });
         return () => { gone = true; close(); };
