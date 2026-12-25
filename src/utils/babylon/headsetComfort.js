@@ -1,14 +1,14 @@
 // What makes moving in a headset easier on the stomach. The visitor's choices are kept in the browser.
-import { Mesh, StandardMaterial, Color3, VertexData } from "./babylon";
+import { CreateSphere, Mesh, StandardMaterial, Color3, VertexData } from "./babylon";
 
 const KEPT = "vr-comfort";
 const EDGE = { from: 0.6, to: 1.05, out: 1.75, distance: 0.6, dark: 0.85 }; // angles from the middle of the view
 const ALWAYS = 519; // drawn over everything
 
 export const CHOICES = [
-    { key: "walk", words: ["Move: jumps only", "Move: walk and jump"] },
-    { key: "smooth", words: ["Turn: in steps", "Turn: smoothly"] },
-    { key: "edges", words: ["Dark edges: off", "Dark edges: on"] },
+    { key: "walk", name: "Moving", about: "Jumping is the calmer way", off: "Jump only", on: "Walk and jump" },
+    { key: "smooth", name: "Turning", about: "Steps are easier on the stomach", off: "In steps", on: "Smoothly" },
+    { key: "edges", name: "Dark edges", about: "Narrows the view while you move", off: "Off", on: "On" },
 ];
 
 export class Comfort {
@@ -19,10 +19,15 @@ export class Comfort {
         try { Object.assign(this, JSON.parse(localStorage.getItem(KEPT)) || {}); } catch { /* nothing kept, or not allowed */ }
         this.dark = 0;
         this.mesh = this.build(scene, layerMask);
+        // All black, for the moment of a jump
+        this.lid = CreateSphere("lid", { diameter: 0.5, segments: 8 }, scene);
+        Object.assign(this.lid, { material: this.mesh.material, layerMask, isPickable: false, alwaysSelectAsActiveMesh: true, alphaIndex: 1001 });
+        this.shut = 0;
+        this.lid.setEnabled(false);
     }
 
-    change(key) {
-        this[key] = !this[key];
+    set(key, value) {
+        this[key] = value;
         try { localStorage.setItem(KEPT, JSON.stringify({ walk: this.walk, smooth: this.smooth, edges: this.edges })); } catch { /* only for this visit */ }
     }
 
@@ -59,7 +64,29 @@ export class Comfort {
         return mesh;
     }
 
+    // Closes the eyes for a moment and does something meanwhile.
+    blink(meanwhile) {
+        this.meanwhile = meanwhile;
+    }
+
+    // Starts black and opens.
+    wake() {
+        this.shut = 1.6;
+    }
+
+    eyelids(dt) {
+        if (this.meanwhile) {
+            this.shut = Math.min(1, this.shut + dt / 0.09);
+            if (this.shut >= 1) { this.meanwhile(); this.meanwhile = null; }
+        } else this.shut = Math.max(0, this.shut - dt / 0.2);
+        this.lid.setEnabled(this.shut > 0.01);
+        this.lid.visibility = Math.min(1, this.shut);
+    }
+
     rest() {
+        this.meanwhile = null;
+        this.shut = 0;
+        this.lid.setEnabled(false);
         this.dark = 0;
         this.mesh.setEnabled(false);
     }
@@ -69,6 +96,8 @@ export class Comfort {
         this.dark += (want - this.dark) * (1 - Math.exp(-9 * dt));
         this.mesh.setEnabled(this.dark > 0.02);
         this.mesh.visibility = this.dark;
+        this.eyelids(dt);
+        this.lid.position.copyFrom(camera.position);
         this.mesh.position.copyFrom(camera.position);
         this.mesh.rotationQuaternion = camera.rotationQuaternion;
     }

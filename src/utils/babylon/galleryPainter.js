@@ -16,7 +16,7 @@ export const STYLES = {
 // The one picture on the far wall.
 export const HERO = 1.35;
 
-function wrap(ctx, text, width, maxLines) {
+export function wrap(ctx, text, width, maxLines) {
     const lines = [];
     let line = "";
     for (const word of String(text || "").split(/\s+/)) {
