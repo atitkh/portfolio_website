@@ -1,16 +1,18 @@
-// Builds the VR gallery from its floor plan (galleryPlan.js): walls, floors, displays, awards case, colliders and the minimap shapes.
+// Builds the VR gallery from its floor plan (galleryPlan.js): walls, floors, displays, awards case and the minimap shapes.
 // Everything that never changes is collected into one mesh per room and material, with its light worked out here and stored in the vertex
-// colours: no lamps to compute while walking, which keeps phones and headsets fast. Pictures are loaded nearest room first.
+// colours: no lamps to compute while walking, which keeps phones and headsets fast. Soft shadows and glows are plain see-through patches.
+// The floor shines because the room is there a second time, upside down below it (not on touch devices). Pictures load nearest first.
 import {
-    ActionManager, Color3, DynamicTexture, ExecuteCodeAction, Matrix, Mesh, MeshBuilder, PBRMaterial, Quaternion, StandardMaterial, Texture, TransformNode, Vector3, VertexData,
-} from "@babylonjs/core";
-import { PORTAL } from "./galleryPlan";
-import { HERO, STYLES, canvasFor, certificateCanvas, floorCanvas, paint, textCanvas } from "./galleryPainter";
+    ActionManager, Color3, CreateBox, CreateGround, CreatePlane, DynamicTexture, ExecuteCodeAction, FresnelParameters, Matrix, Mesh, PBRMaterial, Quaternion, StandardMaterial, Texture, TransformNode,
+    Vector3, VertexData,
+} from "./babylon";
+import { PORTAL, wallsOf } from "./galleryPlan";
+import { HERO, STYLES, canvasFor, certificateCanvas, floorCanvas, glowCanvas, helpCanvas, paint, plasterCanvas, shadowCanvas, textCanvas } from "./galleryPainter";
 
 // The avatar is twice life size, so the building is too.
 export const SCALE = 2;
-const MAIN = 1; // layer of the visitor's camera
-const MAP = 2; // layer of the minimap
+export const MAIN = 1; // layer of the visitor's camera
+export const MAP = 2; // layer of the minimap
 const LOADS_AT_ONCE = 6;
 
 const THEMES = {
@@ -106,14 +108,16 @@ export class GalleryRoom {
         this.root.computeWorldMatrix(true);
         this.queue = [];
         this.disposed = false;
-        this.neon = [];
+        this.root.freezeWorldMatrix();
+        if (!isMobile) {
+            this.mirror = new TransformNode("mirror", scene);
+            this.mirror.scaling.set(SCALE, -SCALE, SCALE);
+            this.mirror.freezeWorldMatrix();
+        }
         this.materials();
         plan.rooms.forEach((room) => this.room(room));
         this.ground();
     }
-
-    // World position of the entrance.
-    get spawn() { return new Vector3(this.plan.spawn.x * SCALE, 0.4, this.plan.spawn.z * SCALE); }
 
     /* ---------- materials ---------- */
 
@@ -146,13 +150,15 @@ export class GalleryRoom {
             return m;
         };
         this.mat = {
-            wall: baked("wall"),
-            floor: baked("floor", floorCanvas()),
+            wall: baked("wall", plasterCanvas()),
+            floor: this.floorMaterial(),
+            shadow: this.patch("shadow", shadowCanvas()),
+            glow: this.patch("glow", glowCanvas(), true),
             black: solid("black", "#1b1b1f", { rough: 0.45 }),
             white: solid("white", "#efece5", { rough: 0.8 }),
             wood: solid("wood", "#8a5f3c", { rough: 0.5 }),
             dark: solid("dark", "#26223f", { rough: 0.5 }),
-            brass: solid("brass", "#c79a4b", { metal: 1, rough: 0.3 }),
+            brass: solid("brass", "#a8803c", { metal: 1, rough: 0.42 }),
             cork: solid("cork", "#8d6a48", { rough: 0.95 }),
             red: solid("red", "#c8382c", { rough: 0.35 }),
             leaf: solid("leaf", "#4a7a42", { rough: 0.7 }),
@@ -166,6 +172,34 @@ export class GalleryRoom {
         };
     }
 
+    // Boards that let the mirrored room through: more when seen flat, like varnish.
+    floorMaterial() {
+        const m = new StandardMaterial("floor", this.scene);
+        m.disableLighting = true;
+        m.emissiveColor = Color3.White();
+        m.diffuseTexture = this.texture("floor", floorCanvas(), true);
+        if (this.mirror) {
+            m.alpha = 0.01;
+            m.opacityFresnelParameters = new FresnelParameters({ bias: 0.12, power: 0.7, leftColor: new Color3(0.6, 0.6, 0.6), rightColor: new Color3(0.97, 0.97, 0.97) });
+        }
+        return m;
+    }
+
+    // Soft patches laid on floors and walls: dark for shadows, added light for glows.
+    patch(name, canvas, light = false) {
+        const m = new StandardMaterial(name, this.scene);
+        m.disableLighting = true;
+        m.emissiveColor = light ? Color3.White() : Color3.Black();
+        m.diffuseColor = light ? Color3.White() : Color3.Black();
+        m.diffuseTexture = this.texture(name, canvas);
+        m.diffuseTexture.hasAlpha = true;
+        m.useAlphaFromDiffuseTexture = true;
+        m.backFaceCulling = false;
+        m.zOffset = -1;
+        if (light) m.alphaMode = 1; // added to what is behind
+        return m;
+    }
+
     texture(name, canvas, tile = false) {
         const t = new DynamicTexture(name, canvas, this.scene, !this.isMobile || tile, Texture.TRILINEAR_SAMPLINGMODE);
         t.anisotropicFilteringLevel = this.isMobile ? 2 : 8;
@@ -176,12 +210,12 @@ export class GalleryRoom {
 
     // A flat picture that shows its colours as they are. Local place in metres, seen from -z.
     picture(name, canvas, w, h, place, m, clear = false) {
-        const mesh = MeshBuilder.CreatePlane(name, { width: w, height: h }, this.scene);
+        const mesh = CreatePlane(name, { width: w, height: h }, this.scene);
         const mat = new StandardMaterial(name, this.scene);
         mat.disableLighting = true;
         mat.emissiveColor = Color3.White();
         mat.diffuseTexture = this.texture(name, canvas);
-        if (clear) { mat.diffuseTexture.hasAlpha = true; mat.useAlphaFromDiffuseTexture = true; }
+        if (clear) { mat.diffuseTexture.hasAlpha = true; mat.useAlphaFromDiffuseTexture = true; mesh.alphaIndex = 30; }
         mesh.material = mat;
         mesh.layerMask = MAIN;
         mesh.isPickable = false;
@@ -195,26 +229,29 @@ export class GalleryRoom {
         return this.picture(name, textCanvas(words, options), options.w, options.h, place, m, !options.background);
     }
 
-    // An unseen box that stops the visitor.
-    collider(x, z, w, d, h, turn = 0, y = 0) {
-        const c = MeshBuilder.CreateBox("collider", { width: w, height: h, depth: d }, this.scene);
-        c.position.set(x, y + h / 2, z);
-        c.rotation.y = turn;
-        c.parent = this.root;
-        c.isVisible = false;
-        c.isPickable = false;
-        c.checkCollisions = true;
-        c.freezeWorldMatrix();
-        return c;
+    // Seen upside down in the floor.
+    reflect(mesh) {
+        if (!this.mirror || !mesh) return;
+        const twin = mesh.clone(`${mesh.name}.mirror`, this.mirror, true);
+        twin.isPickable = false;
+        twin.unfreezeWorldMatrix();
+        twin.computeWorldMatrix(true);
+        twin.freezeWorldMatrix();
     }
 
     // An unseen box that takes the pointer, so nothing behind it can be clicked.
-    blocker(mesh) {
-        mesh.isVisible = true;
-        mesh.visibility = 0;
-        mesh.isPickable = true;
-        mesh.layerMask = MAIN;
+    blocker(w, h, d, x, y, z, m) {
+        const box = CreateBox("blocker", { width: w, height: h, depth: d }, this.scene);
+        place3(box, Matrix.Translation(x, y, z).multiply(m));
+        box.parent = this.root;
+        box.visibility = 0;
+        box.layerMask = MAIN;
+        box.freezeWorldMatrix();
     }
+
+    // A shadow on the floor (y up) or behind something on a wall.
+    floorShadow(b, m, w, d, z = 0) { b.shadow.quad([[-w / 2, 0.012, z - d / 2], [w / 2, 0.012, z - d / 2], [w / 2, 0.012, z + d / 2], [-w / 2, 0.012, z + d / 2]], [0, 1, 0], m); }
+    wallShadow(b, m, w, h, y) { b.shadow.quad([[-w / 2, y - h / 2, -0.106], [w / 2, y - h / 2, -0.106], [w / 2, y + h / 2, -0.106], [-w / 2, y + h / 2, -0.106]], [0, 0, -1], m); }
 
     /* ---------- rooms ---------- */
 
@@ -229,9 +266,14 @@ export class GalleryRoom {
         if (room.key === "atrium") this.tree(b);
         if (room.awards && room.awards.list.length) this.awards(room.awards, b);
         if (room.sign) this.instructions(room.sign, b);
+        (room.benches || []).forEach((bench) => this.bench(bench, b));
         for (const key of Object.keys(b)) {
             const mesh = b[key].mesh(`${room.key}.${key}`, this.scene, this.mat[key], this.root);
-            if (mesh && key.startsWith("neon")) this.neon.push(mesh);
+            if (!mesh) continue;
+            if (key === "floor") mesh.alphaIndex = 10;
+            else if (key === "shadow") mesh.alphaIndex = 20;
+            else if (key === "glow") mesh.alphaIndex = 25;
+            else this.reflect(mesh);
         }
         this.mapShape(room, theme);
     }
@@ -247,18 +289,14 @@ export class GalleryRoom {
     walls(room, theme, b, spots) {
         const color = lin(theme.wall);
         const { x0, x1, z0, z1, height } = room;
-        const [cx, cz] = [(x0 + x1) / 2, (z0 + z1) / 2];
-        const sides = {
-            N: { m: RY(0, cx, z1), length: x1 - x0, on: (s) => Math.abs(s.z - z1) < 0.1 && s.x - x0 },
-            S: { m: RY(Math.PI, cx, z0), length: x1 - x0, on: (s) => Math.abs(s.z - z0) < 0.1 && x1 - s.x },
-            E: { m: RY(Math.PI / 2, x1, cz), length: z1 - z0, on: (s) => Math.abs(s.x - x1) < 0.1 && z1 - s.z },
-            W: { m: RY(-Math.PI / 2, x0, cz), length: z1 - z0, on: (s) => Math.abs(s.x - x0) < 0.1 && s.z - z0 },
+        const along = {
+            N: (s) => Math.abs(s.z - z1) < 0.1 && s.x - x0, S: (s) => Math.abs(s.z - z0) < 0.1 && x1 - s.x,
+            E: (s) => Math.abs(s.x - x1) < 0.1 && z1 - s.z, W: (s) => Math.abs(s.x - x0) < 0.1 && s.z - z0,
         };
-        for (const [side, { m, length, on }] of Object.entries(sides)) {
-            const door = room.doors.includes(side);
-            const pools = spots.map(on).filter((v) => v !== false);
-            const gap = [length / 2 - PORTAL.width / 2, length / 2 + PORTAL.width / 2];
-            const piece = (from, to, bottom, top) => {
+        for (const { side, x, z, turn, length, door, pieces } of wallsOf(room)) {
+            const m = RY(turn, x, z);
+            const pools = spots.map(along[side]).filter((v) => v !== false);
+            for (const { from, to, bottom, top } of pieces) {
                 const nx = Math.max(1, Math.round((to - from) / 0.45));
                 const ny = Math.max(1, Math.round((top - bottom) / 0.45));
                 for (let i = 0; i < nx; i++) {
@@ -266,24 +304,13 @@ export class GalleryRoom {
                         const [u0, u1] = [from + ((to - from) * i) / nx, from + ((to - from) * (i + 1)) / nx];
                         const [v0, v1] = [bottom + ((top - bottom) * j) / ny, bottom + ((top - bottom) * (j + 1)) / ny];
                         const at = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-                        b.wall.quad(at.map(([u, v]) => [u - length / 2, v, -0.1]), [0, 0, -1], m, undefined, at.map(([u, v]) => { const s = this.shade(theme, height, u, v, length, pools); return color.map((c) => Math.min(1, c * s)); }));
+                        b.wall.quad(at.map(([u, v]) => [u - length / 2, v, -0.1]), [0, 0, -1], m, at.flatMap(([u, v]) => [u / 2.5, v / 2.5]), at.map(([u, v]) => { const s = this.shade(theme, height, u, v, length, pools); return color.map((c) => Math.min(1, c * s)); }));
                     }
                 }
                 if (bottom === 0) b.black.box(to - from, 0.16, 0.04, (from + to) / 2 - length / 2, 0.08, -0.12, m);
-            };
-            const block = (from, to, bottom, top) => {
-                const p = Vector3.TransformCoordinates(new Vector3((from + to) / 2 - length / 2, 0, 0.1), m);
-                const flat = side === "N" || side === "S";
-                const wall = this.collider(p.x, p.z, flat ? to - from : 0.5, flat ? 0.5 : to - from, top - bottom, 0, bottom);
-                this.blocker(wall);
-            };
+                this.blocker(to - from, top - bottom, 0.5, (from + to) / 2 - length / 2, (bottom + top) / 2, 0.1, m);
+            }
             if (door) {
-                piece(0, gap[0], 0, height);
-                piece(gap[1], length, 0, height);
-                piece(gap[0], gap[1], PORTAL.height, height);
-                block(0, gap[0], 0, height);
-                block(gap[1], length, 0, height);
-                block(gap[0], gap[1], PORTAL.height, height);
                 const lead = side === { north: "S", south: "N", east: "W", west: "E" }[room.wing];
                 if (!lead) {
                     // The doorway belongs to the room it leads out of.
@@ -292,9 +319,6 @@ export class GalleryRoom {
                     const next = this.plan.rooms.find((r) => r !== room && this.meets(room, r, side));
                     if (next) this.text(`sign.${next.key}`, next.name, { w: 4.2, h: 0.62, px: 180, color: room.key === "atrium" ? "#7a5a1e" : "#e9c27a", sign: true, lines: 1, size: 0.8 }, { y: PORTAL.height + 0.52, z: -0.13 }, m);
                 }
-            } else {
-                piece(0, length, 0, height);
-                block(0, length, 0, height);
             }
         }
     }
@@ -306,8 +330,8 @@ export class GalleryRoom {
 
     floor(room, theme, b, spots) {
         const { x0, x1, z0, z1 } = room;
-        const nx = Math.round((x1 - x0) / 0.8);
-        const nz = Math.round((z1 - z0) / 0.8);
+        const nx = Math.round((x1 - x0) / 0.6);
+        const nz = Math.round((z1 - z0) / 0.6);
         const light = (x, z) => {
             const edge = Math.min(x - x0, x1 - x, z - z0, z1 - z);
             let v = 0.66 - 0.34 * Math.exp(-edge / 0.45);
@@ -353,8 +377,15 @@ export class GalleryRoom {
         // Lamp rails, or neon in the arcade.
         const east = x1 - x0 > z1 - z0;
         if (room.key === "arcade") {
-            for (let x = x0 + 1.5, k = 0; x < x1 - 1; x += 3, k++) b[`neon${k % 2}`].box(0.05, 0.05, z1 - z0 - 0.5, x, height - 0.08, 0, I);
-            for (const [k, z] of [[0, z1 - 0.16], [1, z0 + 0.16]]) b[`neon${k}`].box(x1 - x0 - 0.3, 0.05, 0.05, (x0 + x1) / 2, 4.05, z, I);
+            const tint = (k, f = 1) => { const c = lin(NEON[k]).map((v) => v * f); return [c, c, c, c]; };
+            for (let x = x0 + 1.5, k = 0; x < x1 - 1; x += 3, k++) {
+                b[`neon${k % 2}`].box(0.05, 0.05, z1 - z0 - 0.5, x, height - 0.08, 0, I);
+                b.glow.quad([[x - 1, height - 0.01, z0], [x + 1, height - 0.01, z0], [x + 1, height - 0.01, z1], [x - 1, height - 0.01, z1]], [0, -1, 0], I, [0, 0.5, 1, 0.5, 1, 0.5, 0, 0.5], tint(k % 2, 0.55));
+            }
+            for (const [k, z, d] of [[0, z1 - 0.16, 0.05], [1, z0 + 0.16, -0.05]]) {
+                b[`neon${k}`].box(x1 - x0 - 0.3, 0.05, 0.05, (x0 + x1) / 2, 4.05, z, I);
+                b.glow.quad([[x0, 3, z + d], [x1, 3, z + d], [x1, 5, z + d], [x0, 5, z + d]], [0, 0, -Math.sign(d)], I, [0.5, 0, 0.5, 0, 0.5, 1, 0.5, 1], tint(k, 0.7));
+            }
             return;
         }
         for (const s of [-1, 1]) {
@@ -382,10 +413,15 @@ export class GalleryRoom {
             const m = Matrix.RotationYawPitchRoll(rnd() * 6.3, rnd() * 3, 0).multiply(Matrix.Translation(q * Math.cos(t) * 1.25 * r, 3.75 + u * r, q * Math.sin(t) * 1.25 * r));
             b.leaf.quad([[-0.09, 0, 0], [0, -0.2, 0], [0.09, 0, 0], [0, 0.2, 0]], [q * Math.cos(t), u, q * Math.sin(t)], Matrix.Identity().multiply(m));
         }
-        this.collider(0, 0, 3.2, 3.2, 3);
-        const trunk = this.collider(0, 0, 0.3, 0.3, 3.6);
-        trunk.checkCollisions = false;
-        this.blocker(trunk);
+        this.floorShadow(b, I, 5.6, 5.6);
+        this.blocker(0.3, 3.6, 0.3, 0, 1.8, 0, I);
+    }
+
+    bench(at, b) {
+        const m = RY(at.turn, at.x, at.z);
+        b.wood.box(2.2, 0.09, 0.55, 0, 0.415, 0, m);
+        for (const s of [-1, 1]) b.black.box(0.08, 0.37, 0.46, s * 0.85, 0.185, 0, m);
+        this.floorShadow(b, m, 3, 1.3);
     }
 
     /* ---------- displays ---------- */
@@ -403,7 +439,7 @@ export class GalleryRoom {
         const targets = [];
         const show = (place, turned = m) => { const p = this.picture(name, canvas, w, h, place, turned); targets.push(p); return p; };
         const hit = (hw, hh, hd, y, z) => {
-            const box = MeshBuilder.CreateBox(`hit.${entry.id}`, { width: hw, height: hh, depth: hd }, this.scene);
+            const box = CreateBox(`hit.${entry.id}`, { width: hw, height: hh, depth: hd }, this.scene);
             place3(box, Matrix.Translation(0, y, z).multiply(m));
             box.parent = this.root;
             box.visibility = 0;
@@ -412,6 +448,7 @@ export class GalleryRoom {
         };
         const label = (y, z = -0.12) => this.text(`label.${entry.id}`, entry.title, { w: 1.5, h: 0.32, px: 200, background: "#f3f0e9", size: 0.4 }, { y, z }, m);
 
+        if (!["slab", "cabinet"].includes(style)) this.wallShadow(b, m, w + 0.95, h + (style === "screen" ? 1.4 : 0.95), wallY - 0.1);
         if (style === "frame") {
             b.brass.box(w + 0.14, h + 0.14, 0.08, 0, wallY, -0.14, m);
             show({ y: wallY, z: -0.19 });
@@ -455,12 +492,17 @@ export class GalleryRoom {
             targets.push(second);
             for (const [side, mm] of [["", m], [".back", back]]) this.text(`label.${entry.id}${side}`, entry.title, { w, h: 0.4, px: 180, color: "#e9c27a", size: 0.62, lines: 1, sign: true }, { y: 0.45, z: -0.14 }, mm);
             hit(w + 0.3, h + 1, 0.4, h / 2 + 0.6, 0);
-            this.collider(slot.x, slot.z, w + 0.3, 0.4, 3, slot.turn);
+            this.floorShadow(b, m, w + 1.7, 1.9);
         } else if (style === "cabinet") {
             this.cabinet(slot, i, b, m, show, entry);
             hit(1.3, 2.6, 1, 1.4, -0.6);
-            this.collider(slot.x - Math.sin(slot.turn) * 0.6, slot.z - Math.cos(slot.turn) * 0.6, 1.4, 1, 3, slot.turn);
+            this.floorShadow(b, m, 2.4, 2.3, -0.55);
+            const c = lin(NEON[i % 3]).map((v) => v * 0.75);
+            b.glow.quad([[-1.75, -0.4, -0.108], [1.75, -0.4, -0.108], [1.75, 4.2, -0.108], [-1.75, 4.2, -0.108]], [0, 0, -1], m, undefined, [c, c, c, c]);
+            const f = c.map((v) => v * 0.5);
+            b.glow.quad([[-1.5, 0.016, -3.2], [1.5, 0.016, -3.2], [1.5, 0.016, -0.6], [-1.5, 0.016, -0.6]], [0, 1, 0], m, undefined, [f, f, f, f]);
         }
+        targets.forEach((t) => this.reflect(t));
         this.queue.push({ entry, style, canvas, texture: targets[0].material.diffuseTexture, first: ["community", "atrium"].includes(room.key) });
     }
 
@@ -545,7 +587,7 @@ export class GalleryRoom {
             this.text(`awardlabel.${i}`, award.title, { w: 1.36, h: 0.3, px: 260, background: back, color: "#f3e3c0", size: 0.4, sub: [place, award.year].filter(Boolean).join(", ") }, { x, y: y - 0.17, z: -0.84 }, m);
             const entry = award.entry === null ? null : this.plan.rooms.flatMap((r) => r.slots).find((s) => s.entry.id === award.entry)?.entry;
             if (entry) {
-                const box = MeshBuilder.CreateBox(`hit.award.${i}`, { width: 1.3, height: 1.2, depth: 0.6 }, this.scene);
+                const box = CreateBox(`hit.award.${i}`, { width: 1.3, height: 1.2, depth: 0.6 }, this.scene);
                 box.position = Vector3.TransformCoordinates(new Vector3(x, y + 0.45, -0.5), m);
                 box.rotation.y = a.turn;
                 box.parent = this.root;
@@ -554,22 +596,13 @@ export class GalleryRoom {
                 this.clickable(box, parts, entry);
             }
         });
-        const p = Vector3.TransformCoordinates(new Vector3(0, 0, -0.45), m);
-        this.collider(p.x, p.z, width + 0.2, 1, 4, a.turn);
+        this.floorShadow(b, m, width + 1.4, 2.2, -0.4);
     }
 
     instructions(sign, b) {
         const m = RY(sign.turn, sign.x, sign.z);
-        const mesh = MeshBuilder.CreatePlane("instructionPanel", { width: 3, height: 2.5 }, this.scene);
-        const mat = new StandardMaterial("instructionPanel", this.scene);
-        mat.disableLighting = true;
-        mat.emissiveColor = Color3.White();
-        mat.diffuseTexture = new Texture("./textures/instruction/InstructionsPanel.png", this.scene);
-        mesh.material = mat;
-        place3(mesh, Matrix.Translation(0, 2.4, -0.2).multiply(m));
-        mesh.parent = this.root;
-        mesh.layerMask = MAIN;
-        mesh.isPickable = false;
+        this.picture("help", helpCanvas(this.isMobile), 3, 2.5, { y: 2.4, z: -0.18 }, m);
+        this.wallShadow(b, m, 4.1, 3.6, 2.3);
         b.black.box(3.12, 2.62, 0.06, 0, 2.4, -0.14, m);
     }
 
@@ -579,7 +612,6 @@ export class GalleryRoom {
         const { rooms } = this.plan;
         const [x0, x1] = [Math.min(...rooms.map((r) => r.x0)), Math.max(...rooms.map((r) => r.x1))];
         const [z0, z1] = [Math.min(...rooms.map((r) => r.z0)), Math.max(...rooms.map((r) => r.z1))];
-        this.collider((x0 + x1) / 2, (z0 + z1) / 2, x1 - x0 + 4, z1 - z0 + 4, 1, 0, -1);
         this.mapGround(x1 - x0 + 200, z1 - z0 + 200, (x0 + x1) / 2, -0.7, (z0 + z1) / 2, "#2b2b31");
     }
 
@@ -598,7 +630,7 @@ export class GalleryRoom {
 
     // A flat patch only the minimap sees.
     mapGround(w, d, x, y, z, hex) {
-        const g = MeshBuilder.CreateGround("map", { width: w, height: d }, this.scene);
+        const g = CreateGround("map", { width: w, height: d }, this.scene);
         const mat = new StandardMaterial("map", this.scene);
         mat.disableLighting = true;
         mat.emissiveColor = Color3.FromHexString(hex);

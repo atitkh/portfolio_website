@@ -1,632 +1,222 @@
 import React, { Component } from "react";
-import * as BABYLON from "@babylonjs/core";
-import "@babylonjs/loaders/glTF";
-import { CharacterController } from "babylonjs-charactercontroller";
 import axios from "axios";
-import { joystickController } from "./joystickController";
-import { AdvancedDynamicTexture } from "@babylonjs/gui";
-import { planGallery } from "./galleryPlan";
-import { GalleryRoom } from "./galleryRoom";
+import { Camera, Color3, Color4, CreateCylinder, CubeTexture, DirectionalLight, Engine, FreeCamera, Matrix, Scene, SceneLoader, StandardMaterial, Vector3, Viewport } from "./babylon";
+import { blocksOf, entranceOf, planGallery } from "./galleryPlan";
+import { GalleryRoom, MAIN, MAP, SCALE } from "./galleryRoom";
+import { Visitor } from "./visitor";
+import VrHud from "./VrHud";
 
 // Served by our own API and named by content: a changed file gets a new name.
 const MEDIA_URL = "https://api.atitkharel.com.np/portfolio/atit/media/";
 const PLAYER_FILE = "274d371011698274.glb"; // player_ak_anim.glb
 const LIGHTING_FILE = "2d4b9a7f596eb50a.env"; // Studio_Softbox_2Umbrellas
+const MAP_METRES = 46; // what the minimap shows across
+
+const touch = () => window.matchMedia("(pointer: coarse)").matches;
 
 class MainScene extends Component {
-    constructor(props) {
-        super(props);
-        this.mainTitle = null;
-        this.canvasRef = React.createRef();
-
-        this.engine = null;
-        this.scene = null;
-        this.mainCamera = null;
-        this.mapCamera = null;
-        this.mapPlayer = null;
-        this.characterController = null;
-
-        // model/meshes
-        this.room = null;
-        this.player = null;
-        this.loadingPercent = 0;
-        this.progressMap = {};
-        this.promiseArray = [];
-
-        this.settings = {
-            instructionMode: 1,
-        }
-
-        //joy stick
-        this.UI = null;
-    }
-
-    loadingProgress(name, progress) {
-        this.progressMap[name] = +progress;
-        // calc precentage
-        const sum = Object.keys(this.progressMap).reduce((prev, curr) => {
-            return prev + this.progressMap[curr];
-        }, 0);
-        this.loadingPercent = Math.round(sum / Object.keys(this.progressMap).length);
-        this.props.setLoadingPercent(this.loadingPercent);
-        // console.log(`loading ${name}: ${progress}%`);
-    }
+    canvasRef = React.createRef();
+    fpsRef = React.createRef();
+    progress = { playerModel: 0, portfolioData: 0 };
+    state = { near: null, rooms: [], ready: false, failed: null, fade: false };
 
     async componentDidMount() {
-        this.engine = new BABYLON.Engine(this.canvasRef.current, true);
-        this.scene = this.createScene();
-
-        //initialize loader and models
-        this.loadingProgress("playerModel", 0);
-        this.loadingProgress("portfolioData", 0);
-        await this.loadModels();
-
-        await this.setupEnvironment();
-        this.createCharacterController();
-
-        this.UI = new joystickController(this.scene, this.canvasRef.current, this.engine);
-        if (this.UI.playerUI) {
-            this.createUI();
-            this.UI.playerUI.layer.layerMask = 1;
+        try {
+            await this.start();
+        } catch (err) {
+            if (this.gone) return;
+            console.error(err);
+            this.setState({ failed: "The gallery could not be started here. Your browser may have 3D graphics switched off." });
+            this.props.setLoading(false);
         }
-
-        this.engine.runRenderLoop(() => {
-            let divFps = document.getElementsByClassName("fps")[0];
-            divFps.innerHTML = this.engine.getFps().toFixed() + " fps";
-
-            if (this.scene) {
-                this.scene.render();
-
-                // for minimap
-                // this.mapPlayer.position.x = this.player.position.x;
-                // this.mapPlayer.position.z = this.player.position.z;
-                // this.mapPlayer.position.y = 6;
-
-                // this.mapPlayer.rotation.y = this.player.rotation.y + Math.PI;
-
-                this.mapCamera.target.x = this.player.position.x;
-                this.mapCamera.target.z = this.player.position.z;
-                this.mapCamera.target.y = 0;
-            }
-        });
-
-        this.canvasRef.current.focus();
-        if (window.location.hostname === 'localhost') window.__gallery = this; // for checks on a local build
-
-        window.addEventListener("resize", this.onResize);
-
-        Promise.all(this.promiseArray).then(() => {
-            this.scene.executeWhenReady(() => {
-                setTimeout(() => {
-                    this.props.setLoading(false);
-
-                    if (this.settings.instructionMode === 0) {
-                        this.showInstructions();
-                        this.characterController.pauseAnim();
-                        this.characterController.stop();
-                    }
-                }, 1000);
-            });
-        });
-
-        // this.optimizeScene(this.scene);
     }
 
-    optimizeScene(scene, options) {
-        options = new BABYLON.SceneOptimizerOptions()
-        // options.addOptimization(new BABYLON.HardwareScalingOptimization(0, 1))
-        var optimizer = new BABYLON.SceneOptimizer(scene, options)
-        optimizer.start()
-        BABYLON.SceneOptimizer.OptimizeAsync(scene, BABYLON.SceneOptimizerOptions.HighDegradationAllowed(),
-            () => {
-                console.log("[OPTIMIZER] Scene optimized");
-            }, () => {
-                console.log("[OPTIMIZER] Scene optimization unsuccessfull");
-            });
-        return optimizer
+    loading(name, percent) {
+        this.progress[name] = +percent;
+        const all = Object.values(this.progress);
+        this.props.setLoadingPercent(Math.round(all.reduce((a, b) => a + b, 0) / all.length));
+    }
+
+    async start() {
+        const canvas = this.canvasRef.current;
+        this.engine = new Engine(canvas, true, { stencil: false, powerPreference: "high-performance" });
+        // Sharp on fine screens, within reason. Lowered later if the device cannot keep up.
+        this.sharpness = Math.min(window.devicePixelRatio || 1, touch() ? 1.6 : 2);
+        this.engine.setHardwareScalingLevel(1 / this.sharpness);
+        this.scene = this.createScene();
+        window.addEventListener("resize", this.onResize);
+
+        // Everything is asked for at once; the slowest one decides, not the sum.
+        const [data, avatar] = await Promise.all([this.getPortfolioData(), this.loadAvatar(), this.loadFont()]);
+        if (this.gone) return;
+
+        this.plan = planGallery(data);
+        this.room = new GalleryRoom(this.scene, this.plan, { onOpen: this.open, isMobile: touch() });
+        this.visitor = new Visitor(this.scene, canvas, avatar.meshes[0], avatar.animationGroups, this.plan, blocksOf(this.plan), {
+            onNear: (entry) => this.setState({ near: entry }), onOpen: this.open, layerMask: MAIN, shadow: this.room.mat.shadow,
+        });
+        this.visitor.goTo(this.plan.spawn);
+        this.visitor.pause(true); // until the doors open
+        this.createMap();
+        this.scene.activeCameras = [this.visitor.camera, this.mapCamera];
+        this.scene.cameraToUseForPointers = this.visitor.camera;
+        this.onResize();
+        if (window.location.hostname === "localhost") window.__gallery = this; // for checks on a local build
+
+        await this.room.load((percent) => this.loading("portfolioData", percent));
+        if (this.gone) return;
+        this.engine.runRenderLoop(this.frame);
+        await this.scene.whenReadyAsync();
+        if (this.gone) return;
+        this.setState({ ready: true, rooms: this.plan.rooms.map((r) => ({ key: r.key, name: r.name || "Main hall" })) });
+        this.visitor.pause(Boolean(this.props.paused));
+        this.props.setLoading(false);
+        canvas.focus();
+    }
+
+    frame = () => {
+        if (document.hidden) return;
+        const seconds = this.engine.getDeltaTime() / 1000;
+        // Behind an open entry the room stands still; no need to keep the graphics card busy.
+        if (this.props.paused && this.drawnPaused > 2) return;
+        this.drawnPaused = this.props.paused ? (this.drawnPaused || 0) + 1 : 0;
+        if (!this.visitor.paused) this.visitor.update(seconds);
+        const { x, z } = this.visitor.walker.at;
+        this.mapCamera.position.set(x * SCALE, 200, z * SCALE);
+        this.arrow.position.set(x * SCALE, 60, z * SCALE);
+        this.arrow.rotation.y = this.visitor.facing;
+        this.scene.render();
+        this.keepSmooth(seconds);
+        if (this.fpsRef.current) this.fpsRef.current.textContent = `${this.engine.getFps().toFixed()} fps`;
+    };
+
+    // Fewer pixels when a device stays under 45 frames a second for a while.
+    keepSmooth(seconds) {
+        this.slow = this.engine.getFps() < 45 ? (this.slow || 0) + seconds : 0;
+        if (this.slow < 3 || this.sharpness <= 0.8) return;
+        this.slow = -2;
+        this.sharpness = Math.max(0.8, this.sharpness * 0.8);
+        this.engine.setHardwareScalingLevel(1 / this.sharpness);
+    }
+
+    componentDidUpdate(before) {
+        if (before.paused !== this.props.paused && this.visitor && this.state.ready) {
+            this.visitor.pause(this.props.paused);
+            if (!this.props.paused) this.canvasRef.current.focus();
+        }
     }
 
     componentWillUnmount() {
-        this.room?.dispose();
+        this.gone = true;
         window.removeEventListener("resize", this.onResize);
-        this.engine.stopRenderLoop();
-        this.engine.dispose();
+        this.visitor?.dispose();
+        this.room?.dispose();
+        this.engine?.stopRenderLoop();
+        this.scene?.dispose();
+        this.engine?.dispose();
     }
 
-    createScene() {
-        const scene = new BABYLON.Scene(this.engine);
-        // new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0, 10, 0), scene);
-        var light = new BABYLON.DirectionalLight("dir01", new BABYLON.Vector3(-1, -2, -1), scene);
-        light.position = new BABYLON.Vector3(20, 40, 20);
-        light.intensity = 1;
+    open = (entry) => {
+        this.visitor.letGo();
+        this.props.handleOpenGModal(entry);
+    };
 
-        var hdrTexture = BABYLON.CubeTexture.CreateFromPrefilteredData(MEDIA_URL + LIGHTING_FILE, scene);
-        hdrTexture.name = "envTex";
-        hdrTexture.gammaSpace = false;
-        hdrTexture.setReflectionTextureMatrix(BABYLON.Matrix.RotationY(2.4));
-        scene.environmentTexture = hdrTexture;
+    // A short fade hides the jump.
+    visit = (key) => {
+        const room = this.plan.rooms.find((r) => r.key === key);
+        if (!room) return;
+        this.setState({ fade: true });
+        setTimeout(() => {
+            if (this.gone) return;
+            this.visitor.goTo(entranceOf(this.plan, room));
+            this.setState({ fade: false });
+            this.canvasRef.current.focus();
+        }, 220);
+    };
 
-        // sky
-        var skybox = BABYLON.MeshBuilder.CreateBox("skyBox", { size: 1000.0 }, scene);
-        var skyboxMaterial = new BABYLON.PBRMaterial("skyBox", scene);
-        skyboxMaterial.backFaceCulling = false;
-        skyboxMaterial.reflectionTexture = hdrTexture.clone();
-        skyboxMaterial.reflectionTexture.coordinatesMode = BABYLON.Texture.SKYBOX_MODE;
-        skyboxMaterial.microSurface = 1.0;
-        skyboxMaterial.disableLighting = true;
-        skyboxMaterial.twoSidedLighting = true;
-        skyboxMaterial._environmentBRDFTexture = hdrTexture.clone();
-        skyboxMaterial._environmentBRDFTexture.coordinatesMode = BABYLON.Texture.SKYBOX_MODE;
-        skyboxMaterial._environmentBRDFTexture.gammaSpace = false;
-        skybox.material = skyboxMaterial;
-
-        // scene.onPointerDown = (evt) => {
-        //     if (evt.button === 0) this.engine.enterPointerlock();
-        //     if (evt.button === 1) this.engine.exitPointerlock();
-        // };
-
-        const framesPerSecond = 60;
-        const gravity = -9.81;
-        scene.gravity = new BABYLON.Vector3(0, gravity / framesPerSecond, 0);
-        scene.collisionsEnabled = true;
-
-        // minimap camera
-        this.mapCamera = new BABYLON.ArcRotateCamera("MapCamera", -Math.PI / 2, 0, 150, BABYLON.Vector3.Zero(), scene); // north is up
-        this.mapCamera.layerMask = 2;
+    onResize = () => {
+        this.engine.resize();
+        this.visitor?.fit();
         this.placeMap();
-        this.mapCamera.fov = 0.42;
+    };
 
-
+    createScene() {
+        const scene = new Scene(this.engine);
+        scene.clearColor = new Color4(0.08, 0.08, 0.1, 1);
+        scene.skipFrustumClipping = false;
+        // Only the avatar, metal and furniture are lit; the rooms carry their own light.
+        const light = new DirectionalLight("sun", new Vector3(-0.5, -1, 0.6), scene);
+        light.intensity = 1.4;
+        const reflections = CubeTexture.CreateFromPrefilteredData(MEDIA_URL + LIGHTING_FILE, scene);
+        reflections.setReflectionTextureMatrix(Matrix.RotationY(2.4));
+        scene.environmentTexture = reflections;
+        scene.environmentIntensity = 0.9;
         return scene;
+    }
+
+    async loadAvatar() {
+        const model = await SceneLoader.ImportMeshAsync("", MEDIA_URL, PLAYER_FILE, this.scene, (e) => this.loading("playerModel", e.lengthComputable ? Math.min(100, (e.loaded * 100) / e.total) : 50));
+        model.animationGroups.forEach((g) => g.stop());
+        this.loading("playerModel", 100);
+        return model;
+    }
+
+    // The signs are drawn on canvases, which do not wait for a web font.
+    loadFont() {
+        if (!document.fonts) return null;
+        return Promise.race([document.fonts.load("600 40px Italiana"), new Promise((done) => setTimeout(done, 1500))]).catch(() => null);
+    }
+
+    createMap() {
+        this.mapCamera = new FreeCamera("map", new Vector3(0, 200, 0), this.scene);
+        this.mapCamera.rotation.x = Math.PI / 2; // north is up
+        this.mapCamera.mode = Camera.ORTHOGRAPHIC_CAMERA;
+        this.mapCamera.layerMask = MAP;
+        const half = (MAP_METRES * SCALE) / 2;
+        Object.assign(this.mapCamera, { orthoLeft: -half, orthoRight: half, orthoTop: half, orthoBottom: -half, minZ: 1, maxZ: 400 });
+        this.arrow = CreateCylinder("arrow", { diameter: 5.4, diameterTop: 0, height: 8, tessellation: 3 }, this.scene);
+        this.arrow.rotation.x = Math.PI / 2;
+        this.arrow.scaling.z = 0.2;
+        this.arrow.layerMask = MAP;
+        this.arrow.isPickable = false;
+        const m = new StandardMaterial("arrow", this.scene);
+        m.disableLighting = true;
+        m.emissiveColor = Color3.FromHexString("#00d6ff");
+        this.arrow.material = m;
     }
 
     // Bottom left; on touch screens top right, clear of the joystick.
     placeMap() {
+        if (!this.mapCamera) return;
         const { clientWidth, clientHeight } = this.canvasRef.current;
-        const touch = window.matchMedia("(pointer: coarse)").matches;
-        const side = touch ? 110 : 166;
+        const side = touch() ? 112 : 168;
         const [w, h] = [side / clientWidth, side / clientHeight];
-        this.mapCamera.viewport = touch ? new BABYLON.Viewport(1 - w, 1 - h, w, h) : new BABYLON.Viewport(0, 0, w, h);
-    }
-
-    onResize = () => {
-        this.engine.resize();
-        this.placeMap();
-    }
-
-    async loadModels() {
-        BABYLON.SceneLoader.ShowLoadingScreen = false;
-
-        // load player model
-        this.promiseArray.push(await BABYLON.SceneLoader.ImportMeshAsync("", MEDIA_URL, PLAYER_FILE, this.scene, (evt) => {
-            // onProgress
-            var loadedPercent = 0;
-            if (evt.lengthComputable) {
-                loadedPercent = (evt.loaded * 100 / evt.total).toFixed();
-            } else {
-                var dlCount = evt.loaded / (1024 * 1024);
-                loadedPercent = Math.floor(dlCount * 100.0) / 100.0;
-            }
-            this.loadingProgress("playerModel", loadedPercent);
-        }).then((result) => {
-            this.player = result.meshes[0];
-            this.player.skeleton = result.skeletons[0];
-
-            // since the model is glb
-            let animationGroups = result.animationGroups;
-            let agMap = {};
-            animationGroups.forEach((ag) => {
-                agMap[ag.name] = ag;
-            });
-            this.player.animationGroups = agMap;
-            this.player.rotation = this.player.rotationQuaternion.toEulerAngles();
-            this.player.rotationQuaternion = null;
-        }));
-    }
-
-    async setupEnvironment() {
-        const data = await this.getPortfolioData();
-        // The signs are drawn on canvases, which do not wait for a web font
-        if (document.fonts) await Promise.race([document.fonts.load("600 40px Italiana"), new Promise((done) => setTimeout(done, 1500))]).catch(() => { });
-
-        this.room = new GalleryRoom(this.scene, planGallery(data), {
-            onOpen: (item) => this.props.handleOpenGModal(item),
-            isMobile: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent),
-        });
-        await this.room.load((percent) => this.loadingProgress("portfolioData", percent));
-    }
-
-    createUI() {
-        let isLeftJoystickActive = false;
-        let pointer = null;
-
-        // for left joystick
-        this.UI.leftJoystickTouchArea.onPointerDownObservable.add((coordinates, state) => {
-            isLeftJoystickActive = true;
-            pointer = state.userInfo.event.pointerId;
-            this.UI.joystickStartX = (coordinates.x - this.UI.leftJoystickTouchArea._currentMeasure.width * 0.5) - this.UI.LsideJoystickOffset;
-            this.UI.joystickStartY = (this.UI.playerUI.getBaseSize().height - coordinates.y - this.UI.leftJoystickTouchArea._currentMeasure.height * 0.5) - this.UI.LbottomJoystickOffset;
-            this.UI.leftPuck.floatLeft = this.UI.joystickStartX;
-            this.UI.leftPuck.floatTop = this.UI.joystickStartY * -1;
-            this.UI.leftPuck.left = this.UI.leftPuck.floatLeft;
-            this.UI.leftPuck.top = this.UI.leftPuck.floatTop;
-            this.UI.leftJoystickTouchArea.alpha = 1;
-        });
-
-        this.UI.leftJoystickTouchArea.onPointerUpObservable.add((coordinates) => {
-            isLeftJoystickActive = false;
-            pointer = null;
-            this.UI.joystickStartX = 0;
-            this.UI.joystickStartY = 0;
-            this.UI.leftPuck.left = 0;
-            this.UI.leftPuck.top = 0;
-            this.UI.leftJoystickTouchArea.alpha = 0.4;
-        });
-
-        this.UI.leftJoystickTouchArea.onPointerMoveObservable.add((coordinates) => {
-            if (isLeftJoystickActive) {
-                this.UI.joystickStartX = (coordinates.x - this.UI.leftJoystickTouchArea._currentMeasure.width * 0.5) - this.UI.LsideJoystickOffset;
-                this.UI.joystickStartY = (this.UI.playerUI.getBaseSize().height - coordinates.y - this.UI.leftJoystickTouchArea._currentMeasure.height * 0.5) - this.UI.LbottomJoystickOffset;
-                this.UI.leftPuck.floatLeft = this.UI.joystickStartX;
-                this.UI.leftPuck.floatTop = this.UI.joystickStartY * -1;
-                this.UI.leftPuck.left = this.UI.leftPuck.floatLeft;
-                this.UI.leftPuck.top = this.UI.leftPuck.floatTop;
-            }
-        });
-
-        this.UI.rightPuck.onPointerDownObservable.add((coordinates) => {
-            this.UI.rightPuck.alpha = 2;
-            this.characterController.jump((true));
-        });
-
-        this.UI.rightPuck.onPointerUpObservable.add((coordinates) => {
-            this.UI.rightPuck.alpha = 1;
-            this.characterController.jump((false));
-        });
-
-        // enables touch detection outside of the joystickTouchArea
-        this.scene.onPointerMove = (event) => {
-            const coordinates = {
-                x: event.clientX,
-                y: event.clientY
-            };
-
-            if (isLeftJoystickActive && pointer === event.pointerId) {
-                this.UI.joystickStartX = (coordinates.x - this.UI.leftJoystickTouchArea._currentMeasure.width * 0.5) - this.UI.LsideJoystickOffset;
-                this.UI.joystickStartY = (this.UI.playerUI.getBaseSize().height - coordinates.y - this.UI.leftJoystickTouchArea._currentMeasure.height * 0.5) - this.UI.LbottomJoystickOffset;
-
-                // distance from the center of the leftJoystickTouchArea to the new position
-                const distance = Math.sqrt(
-                    Math.pow(this.UI.joystickStartX, 2) + Math.pow(this.UI.joystickStartY, 2)
-                );
-
-                // maximum distance from the center to stay inside the circle
-                const maxDistance = this.UI.leftJoystickTouchArea._currentMeasure.width * 0.5;
-
-                // values back to the circle boundary
-                if (distance > maxDistance) {
-                    const scaleFactor = maxDistance / distance;
-                    this.UI.joystickStartX *= scaleFactor;
-                    this.UI.joystickStartY *= scaleFactor;
-                }
-
-                // leftPuck position update
-                this.UI.leftPuck.floatLeft = this.UI.joystickStartX;
-                this.UI.leftPuck.floatTop = this.UI.joystickStartY * -1;
-                this.UI.leftPuck.left = this.UI.leftPuck.floatLeft;
-                this.UI.leftPuck.top = this.UI.leftPuck.floatTop;
-            }
-        };
-
-        // check joystick position every frame and update camera rotation or movement
-        this.scene.onBeforeRenderObservable.add(() => {
-            if (isLeftJoystickActive) {
-                checkMoveControl(this.UI.joystickStartX, this.UI.joystickStartY);
-            } else {
-                checkMoveControl(0, 0);
-            }
-        });
-
-        const checkMoveControl = (x, y) => {
-            const angle = Math.atan2(y, x);
-
-            if (x === 0 && y === 0) {
-                this.characterController.walk((false));
-                this.characterController.walkBack((false));
-                this.characterController.turnLeft((false));
-                this.characterController.turnRight((false));
-            } else {
-                // Use the angle to determine the movement direction
-                this.UI.joystickLXangle = Math.cos(angle);
-                this.UI.joystickLYangle = Math.sin(angle);
-
-                //check 8 angles and set this.characterController
-                if (this.UI.joystickLXangle > 0.5) {
-                    this.characterController.turnRight(true);
-                    this.characterController.turnLeft(false);
-
-                    if (this.UI.joystickLYangle > 0.5) {
-                        this.characterController.walk(true);
-                        this.characterController.walkBack(false);
-                    } else if (this.UI.joystickLYangle < -0.5) {
-                        this.characterController.walk(false);
-                        this.characterController.walkBack(true);
-                    } else {
-                        this.characterController.walk(false);
-                        this.characterController.walkBack(false);
-                    }
-                } else if (this.UI.joystickLXangle < -0.5) {
-                    this.characterController.turnLeft(true);
-                    this.characterController.turnRight(false);
-
-                    if (this.UI.joystickLYangle > 0.5) {
-                        this.characterController.walk(true);
-                        this.characterController.walkBack(false);
-                    } else if (this.UI.joystickLYangle < -0.5) {
-                        this.characterController.walk(false);
-                        this.characterController.walkBack(true);
-                    } else {
-                        this.characterController.walk(false);
-                        this.characterController.walkBack(false);
-                    }
-                } else {
-                    this.characterController.turnLeft(false);
-                    this.characterController.turnRight(false);
-
-                    if (this.UI.joystickLYangle > 0.5) {
-                        this.characterController.walk(true);
-                        this.characterController.walkBack(false);
-                    } else if (this.UI.joystickLYangle < -0.5) {
-                        this.characterController.walk(false);
-                        this.characterController.walkBack(true);
-                    } else {
-                        this.characterController.walk(false);
-                        this.characterController.walkBack(false);
-                    }
-                }
-            }
-        }
-    }
-
-    createCharacterController() {
-        try {
-            this.player.skeleton.enableBlending(0.1);
-            this.player.scaling.scaleInPlace(2);
-            //if the skeleton does not have any animation ranges then set them as below
-            // this.setAnimationRanges(this.player.skeleton);
-
-            // var sm = this.player.material;
-            // if (sm.diffuseTexture != null) {
-            //     sm.backFaceCulling = true;
-            //     sm.ambientColor = new BABYLON.Color3(1, 1, 1);
-            // }
-
-            this.player.position = this.room.spawn;
-            this.player.checkCollisions = true;
-            this.player.ellipsoid = new BABYLON.Vector3(0.5, 1, 0.5);
-            this.player.ellipsoidOffset = new BABYLON.Vector3(0, 1, 0);
-            this.player.getChildMeshes().forEach((mesh) => {
-                mesh.layerMask = 1;
-            });
-
-            //rotate the camera behind the player
-            this.player.rotation.y = Math.PI; // the model's back is to the camera, looking north into the gallery
-            var alpha = -Math.PI / 2;
-            var beta = Math.PI / 1.8;
-            var target = new BABYLON.Vector3(this.player.position.x, this.player.position.y + 3.5, this.player.position.z);
-
-            this.mainCamera = new BABYLON.ArcRotateCamera("ArcRotateCamera", alpha, beta, 5, target, this.scene);
-            this.mainCamera.layerMask = 1;
-            this.scene.activeCameras = [];
-            this.scene.activeCameras.push(this.mainCamera);
-            this.scene.activeCameras.push(this.mapCamera);
-
-            this.scene.cameraToUseForPointers = this.mainCamera;
-
-            // minimap player
-            this.mapPlayer = BABYLON.MeshBuilder.CreateCylinder("MapPlayer", { diameter: 1, diameterTop: 0, height: 1.6 }, this.scene);
-            this.mapPlayer.rotation.x = Math.PI / 2;
-            this.mapPlayer.material = new BABYLON.StandardMaterial("MapPlayerMaterial", this.scene);
-            this.mapPlayer.material.diffuseColor = new BABYLON.Color3(0, 0.84, 1);
-            this.mapPlayer.material.specularColor = new BABYLON.Color3(0, 0.84, 1);
-            this.mapPlayer.material.emissiveColor = new BABYLON.Color3(0, 0.84, 1);
-            this.mapPlayer.layerMask = 2;
-            this.mapPlayer.parent = this.player;
-            this.mapPlayer.position = new BABYLON.Vector3(0, 2, 0.5);
-
-            //standard camera setting
-            this.mainCamera.wheelPrecision = 15;
-            this.mainCamera.checkCollisions = true;
-            //make sure the keyboard keys controlling camera are different from those controlling player
-            //here we will not use any keyboard keys to control camera
-            this.mainCamera.keysLeft = [];
-            this.mainCamera.keysRight = [];
-            this.mainCamera.keysUp = [];
-            this.mainCamera.keysDown = [];
-            //how close can the camera come to player
-            this.mainCamera.lowerRadiusLimit = 2;
-            //how far can the camera go from the player
-            this.mainCamera.upperRadiusLimit = 8;
-            this.mainCamera.radius = 8;
-
-            this.mainCamera.attachControl();
-
-            this.characterController = new CharacterController(this.player, this.mainCamera, this.scene, this.player.animationGroups);
-            this.characterController.setFaceForward(true);
-            this.characterController.setMode(0);
-            this.characterController.setTurnSpeed(45);
-            this.characterController.setTurningOff(true);
-            //below makes the controller point the camera at the player head which is approximately where the eyes are
-            this.characterController.setCameraTarget(new BABYLON.Vector3(0, 3.5, 0));
-
-            //if the camera comes close to the player we want to enter first person mode.
-            this.characterController.setNoFirstPerson(true);
-            //the height of steps which the player can climb
-            this.characterController.setStepOffset(0.4);
-            //the minimum and maximum slope the player can go up
-            //between the two the player will start sliding down if it stops
-            this.characterController.setSlopeLimit(30, 60);
-            // this.characterController.setGravity(this.scene.gravity.y);
-            this.characterController.setJumpSpeed(4);  //default 6 m/s
-            this.characterController.setWalkSpeed(5.5); //default 3 m/s
-            this.characterController.setRunSpeed(11);
-            // this.characterController.setRightFastSpeed(10); //default 3 m/s
-            // this.characterController.setLeftFastSpeed(10); //default 3 m/s
-            // this.characterController.setBackFastSpeed(10); //default 3 m/s
-
-            // set
-            // - which animation range should be used for which player animation
-            // - rate at which to play that animation range
-            // - wether the animation range should be looped
-            // use this if name, rate or looping is different from default
-            // this.characterController.setRunJumpAnim(this.player.animationGroups["runJump"], 0.95, true);
-            // this.characterController.setIdleAnim("idle", 1, true);
-            // this.characterController.setTurnLeftAnim("turnLeft", 0.5, true);
-            // this.characterController.setTurnRightAnim("turnRight", 0.5, true);
-            // this.characterController.setWalkBackAnim("walkBack", 0.5, true);
-            // this.characterController.setIdleJumpAnim("idleJump", 0.5, false);
-            // this.characterController.setRunJumpAnim("runJump", 0.6, false);
-            // this.characterController.setFallAnim("fall", 2, false);
-            // this.characterController.setSlideBackAnim("slideBack", 1, false);
-            // this.characterController.setStrafeLeftAnim("strafeLeft", 0.5, true);
-            // this.characterController.setStrafeRightAnim("strafeRight", 0.5, true);
-            // this.characterController.setWalkAnim("walk", 0.5, true);
-            // this.characterController.setRunAnim("run", 1, true);
-
-
-            // let walkSound = new BABYLON.Sound(
-            //     "walk",
-            //     "./sounds/footstep_carpet_000.ogg",
-            //     this.scene,
-            //     () => {
-            //         this.characterController.setSound(walkSound);
-            //     },
-            //     { loop: false }
-            // );
-
-            var ua = window.navigator.userAgent;
-            var isIE = /MSIE|Trident/.test(ua);
-            if (isIE) {
-                //IE specific code goes here
-                this.characterController.setJumpKey("spacebar");
-            }
-
-            this.characterController.setCameraElasticity(true);
-            // this.characterController.makeObstructionInvisible(true);
-            this.characterController.start();
-        }
-        catch (err) {
-            console.log(err);
-        }
-    }
-
-    showInstructions() {
-        let instructionClosed = false;
-        let waved = false;
-        let pointed = false;
-
-        this.scene.onBeforeRenderObservable.add(() => {
-            if (this.player.animationGroups) {
-                if (!instructionClosed) {
-                    if (!waved) {
-                        this.player.animationGroups["waveHello"].play();
-                        this.player.animationGroups["waveHello"].onAnimationEndObservable.add(() => {
-                            waved = true;
-                        });
-                    } else if (!pointed) {
-                        this.player.animationGroups["pointUp"].play();
-                        this.player.animationGroups["pointUp"].onAnimationEndObservable.add(() => {
-                            pointed = true;
-                        });
-                    }
-                }
-            }
-        });
-
-        //instruction panel mesh
-        let instructionPanel = BABYLON.MeshBuilder.CreatePlane("instructionPanel", { width: 6, height: 5 }, this.scene);
-        // instructionPanel.parent = this.player;
-        instructionPanel.position = new BABYLON.Vector3(this.player.position.x, this.player.position.y + 5, this.player.position.z);
-        instructionPanel.checkCollisions = false;
-        instructionPanel.billboardMode = BABYLON.Mesh.BILLBOARDMODE_ALL;
-
-        const instructionPanelData = require("./instructionPanel.json");
-        let instructionTexture = AdvancedDynamicTexture.CreateForMesh(instructionPanel, 600, 500, false);
-        instructionTexture.name = 'instructionTexture';
-        instructionTexture.parseSerializedObject(instructionPanelData, true);
-
-        let confirmButton = instructionTexture.getControlByName('button-bjs');
-        confirmButton.onPointerClickObservable.add(() => {
-            instructionClosed = true;
-            instructionPanel.dispose();
-            instructionTexture.dispose();
-            this.characterController.start();
-            this.characterController.resumeAnim()
-            waved = false;
-            pointed = false;
-
-            const targetAlpha = Math.PI / 2 - this.player.rotation.y;
-            const targetBeta = Math.PI / 2;
-            const targetRadius = 5;
-
-            // animate
-            BABYLON.Animation.CreateAndStartAnimation(
-                "cameraAnimation",
-                this.mainCamera,
-                "alpha",
-                60,
-                100,
-                this.mainCamera.alpha,
-                targetAlpha,
-                0,
-                new BABYLON.ExponentialEase(2).setEasingMode(BABYLON.EasingFunction.EASINGMODE_EASEOUT)
-            );
-
-            BABYLON.Animation.CreateAndStartAnimation(
-                "cameraAnimation",
-                this.mainCamera,
-                "beta",
-                60,
-                100,
-                this.mainCamera.beta,
-                targetBeta,
-                0,
-                new BABYLON.ExponentialEase(2).setEasingMode(BABYLON.EasingFunction.EASINGMODE_EASEOUT)
-            );
-
-            BABYLON.Animation.CreateAndStartAnimation(
-                "cameraAnimation",
-                this.mainCamera,
-                "radius",
-                60,
-                100,
-                this.mainCamera.radius,
-                targetRadius,
-                0,
-                new BABYLON.ExponentialEase(2).setEasingMode(BABYLON.EasingFunction.EASINGMODE_EASEOUT)
-            );
-        });
+        const [mx, my] = [12 / clientWidth, 12 / clientHeight];
+        this.mapCamera.viewport = touch() ? new Viewport(1 - w - mx, 1 - h - my, w, h) : new Viewport(mx, my, w, h);
     }
 
     async getPortfolioData() {
-        const result = await axios.get('https://api.atitkharel.com.np/portfolio/atit/full');
-        // const result = { data: null };
-        // result.data = require("./atit.json");
-        this.mainTitle = result.data.title;
-        this.props.setPageTitle(this.mainTitle);
+        const { data } = await axios.get("https://api.atitkharel.com.np/portfolio/atit/full");
+        this.props.setPageTitle(data.title);
         // Awards and the featured list are missing when the API runs without its database
-        return { portfolio: result.data.portfolio || [], awards: result.data.awards || [], featured: result.data.featured || [] };
+        return { portfolio: data.portfolio || [], awards: data.awards || [], featured: data.featured || [] };
     }
 
     render() {
+        const { near, rooms, ready, failed, fade } = this.state;
         return (
             <>
-                <canvas ref={this.canvasRef}
-                    id="renderCanvas"
-                    style={{ width: '100%', height: '100vh', display: 'block' }}
-                />
+                <canvas ref={this.canvasRef} id="renderCanvas" tabIndex={0} aria-label="3D gallery of the portfolio"
+                    style={{ display: 'block', touchAction: 'none', outline: 'none', cursor: 'grab' }} />
+                {new URLSearchParams(window.location.search).has("fps") && <div className='fps' ref={this.fpsRef} />}
+                {failed && <div className='vr_failed'><p>{failed}</p><a href='/'>See the portfolio as a page</a></div>}
+                <div className='vr_fade' style={{ opacity: fade ? 1 : 0 }} />
+                {ready && !this.props.paused && (
+                    <VrHud near={near} rooms={rooms} touch={touch()} onOpen={this.open} onVisit={this.visit}
+                        onStick={(x, y) => { this.visitor.stick = { x, y }; }} onJump={() => this.visitor.jump()} />
+                )}
             </>
-        )
+        );
     }
 }
 

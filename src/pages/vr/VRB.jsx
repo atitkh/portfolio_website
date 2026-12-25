@@ -38,7 +38,6 @@ function VRB() {
             <div className='overlay'>
                 <LoadingScreen progressColor="#00FF80" completed={loadingPercent} />
             </div>
-            <div className='fps'></div>
             <GalleryModal
                 item={currentItem}
                 lensID={currentItem.lensID}
@@ -55,7 +54,7 @@ function VRB() {
                 categories={currentItem.categories}
                 projectLink={currentItem.projectLink}
             />
-            <MainScene setPageTitle={setPageTitle} setLoading={setLoading} setLoadingPercent={setLoadingPercent} handleOpenGModal={handleOpenGModal} />
+            <MainScene paused={opened} setPageTitle={setPageTitle} setLoading={setLoading} setLoadingPercent={setLoadingPercent} handleOpenGModal={handleOpenGModal} />
         </>
     );
 }
