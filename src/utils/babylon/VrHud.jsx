@@ -37,7 +37,7 @@ function Joystick({ onStick }) {
     );
 }
 
-function VrHud({ near, rooms, touch, onOpen, onVisit, onStick, onJump }) {
+function VrHud({ near, rooms, touch, onOpen, onVisit, onStick, onJump, onHeadset }) {
     const [menu, setMenu] = useState(false);
     return (
         <>
@@ -51,6 +51,7 @@ function VrHud({ near, rooms, touch, onOpen, onVisit, onStick, onJump }) {
                         </div>
                     )}
                 </div>
+                {onHeadset && <button type='button' className='vr_button' onClick={onHeadset}>Enter VR</button>}
             </div>
             <div aria-live='polite' className='vr_near'>
                 {near && <button type='button' className='vr_button vr_open' onClick={() => onOpen(near)}>{!touch && <kbd>E</kbd>}{near.title}</button>}

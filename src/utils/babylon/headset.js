@@ -1,0 +1,223 @@
+// The gallery in a headset (WebXR). Loaded only where a headset is present. Left stick walks, right stick turns in steps, and pushed forward it
+// aims a jump to another spot. Walls stop both, with the same collisions as on screen (walker.js). One unit of the scene is one metre.
+import { WebXRExperienceHelper } from "@babylonjs/core/XR/webXRExperienceHelper";
+import { WebXRState } from "@babylonjs/core/XR/webXRTypes";
+import { Color3, CreateBox, CreateCylinder, CreateGround, Quaternion, StandardMaterial, TransformNode, Vector3 } from "./babylon";
+
+const WALK = 2.2; // metres a second; slower than on screen, which is easier on the stomach
+const TURN = Math.PI / 6;
+const DEAD = 0.18; // sticks never rest exactly at zero
+const ARC = { speed: 6.5, gravity: 9.8, step: 0.06, dots: 22 };
+const GOOD = "#6fe3a5";
+const BAD = "#ff6b5e";
+
+export class Headset {
+    // Null when the browser refuses after all.
+    static async create(scene, options) {
+        try {
+            return new Headset(scene, await WebXRExperienceHelper.CreateAsync(scene), options);
+        } catch {
+            return null;
+        }
+    }
+
+    constructor(scene, xr, { plan, walker, layerMask, onLeave }) {
+        Object.assign(this, { scene, xr, plan, walker, onLeave });
+        this.inside = false;
+        this.heading = 0;
+        this.turned = false;
+        this.aim = null; // the hand that aims a jump
+        this.landing = null;
+        xr.camera.layerMask = layerMask;
+        xr.camera.minZ = 0.05;
+        xr.camera.maxZ = 200;
+        xr.onStateChangedObservable.add((state) => {
+            if (state !== WebXRState.NOT_IN_XR || !this.inside) return;
+            this.inside = false;
+            this.parts.setEnabled(false);
+            const { x, z } = xr.camera.position;
+            this.onLeave({ x, z, facing: this.heading });
+        });
+        this.build(layerMask);
+    }
+
+    // Has to run straight from a click. The scene's active camera says where one starts.
+    async enter() {
+        await this.xr.enterXRAsync("immersive-vr", "local-floor");
+        this.inside = true;
+        this.parts.setEnabled(true);
+    }
+
+    leave() { return this.xr.exitXRAsync(); }
+
+    build(layerMask) {
+        const { scene } = this;
+        const flat = (name, hex, alpha = 1) => {
+            const m = new StandardMaterial(name, scene);
+            m.disableLighting = true;
+            m.emissiveColor = Color3.FromHexString(hex);
+            m.alpha = alpha;
+            return m;
+        };
+        this.parts = new TransformNode("headset", scene);
+        const add = (mesh, material, parent = this.parts) => {
+            Object.assign(mesh, { material, parent, layerMask, isPickable: false, alwaysSelectAsActiveMesh: true });
+            return mesh;
+        };
+        const [grip, tip] = [flat("wand", "#2b2d36"), flat("wand.tip", "#e9c27a")];
+        this.wands = Object.fromEntries(["left", "right"].map((hand) => {
+            const wand = new TransformNode(`wand.${hand}`, scene);
+            wand.parent = this.parts;
+            wand.rotationQuaternion = new Quaternion();
+            add(CreateBox("wand.grip", { width: 0.034, height: 0.03, depth: 0.13 }, scene), grip, wand);
+            add(CreateCylinder("wand.tip", { diameter: 0.012, height: 0.05, tessellation: 12 }, scene), tip, wand);
+            const cone = wand.getChildMeshes()[1];
+            cone.rotation.x = Math.PI / 2;
+            cone.position.z = 0.09;
+            wand.setEnabled(false);
+            return [hand, wand];
+        }));
+        this.arcMaterial = flat("arc", GOOD, 0.9);
+        this.arc = Array.from({ length: ARC.dots }, () => add(CreateBox("arc", { size: 0.022 }, scene), this.arcMaterial));
+        this.spot = new TransformNode("spot", scene);
+        this.spot.parent = this.parts;
+        add(CreateCylinder("spot.ring", { diameter: 0.62, height: 0.012, tessellation: 40 }, scene), this.arcMaterial, this.spot);
+        add(CreateGround("spot.middle", { width: 0.2, height: 0.2 }, scene), grip, this.spot).position.y = 0.012;
+        this.showArc(null);
+        this.parts.setEnabled(false);
+    }
+
+    /* ---------- every frame ---------- */
+
+    update(seconds) {
+        const { session, currentFrame: frame, referenceSpace } = this.xr.sessionManager;
+        if (!this.inside || !frame) return;
+        const dt = Math.min(seconds, 0.1);
+        this.look();
+
+        const seen = new Set();
+        const sticks = {};
+        for (const source of session.inputSources) {
+            const wand = this.wands[source.handedness];
+            if (!wand || !source.gripSpace) continue;
+            const pose = frame.getPose(source.gripSpace, referenceSpace);
+            if (pose) {
+                seen.add(source.handedness);
+                this.follow(wand, pose.transform);
+            }
+            const axes = source.gamepad?.axes;
+            if (axes?.length >= 4) sticks[source.handedness] = { x: axes[2], y: axes[3], source };
+        }
+        for (const hand of ["left", "right"]) this.wands[hand].setEnabled(seen.has(hand));
+
+        // With a single controller that one turns and jumps.
+        const turner = sticks.right || sticks.left;
+        if (sticks.right && sticks.left) this.walk(sticks.left, dt);
+        if (turner) this.steer(turner, frame, referenceSpace);
+        else if (this.aim) this.showArc((this.aim = null));
+    }
+
+    // The way one faces, seen from above. Kept while looking straight up or down.
+    look() {
+        const ahead = Vector3.Forward().applyRotationQuaternion(this.xr.camera.rotationQuaternion);
+        if (Math.hypot(ahead.x, ahead.z) > 0.2) this.heading = Math.atan2(ahead.x, ahead.z);
+    }
+
+    // The headset counts z the other way round.
+    follow(node, { position: p, orientation: q }) {
+        node.position.set(p.x, p.y, -p.z);
+        node.rotationQuaternion.set(q.x, q.y, -q.z, -q.w);
+    }
+
+    walk({ x, y }, dt) {
+        const push = Math.hypot(x, y);
+        if (push < DEAD) return;
+        const pace = (WALK * Math.min(1, (push - DEAD) / (0.95 - DEAD))) / push;
+        const [sin, cos] = [Math.sin(this.heading), Math.cos(this.heading)];
+        const [side, ahead] = [x * pace, -y * pace];
+        const at = this.xr.camera.position;
+        this.walker.place(at.x, at.z);
+        this.walker.move(sin * ahead + cos * side, cos * ahead - sin * side, dt);
+        at.x = this.walker.at.x;
+        at.z = this.walker.at.z;
+    }
+
+    steer({ x, y, source }, frame, space) {
+        if (this.aim) {
+            const pose = frame.getPose(source.targetRaySpace, space);
+            if (pose) this.showArc(this.throwArc(pose.transform));
+            if (Math.hypot(x, y) > 0.4) return;
+            if (this.landing) this.jumpTo(this.landing);
+            this.aim = null;
+            this.showArc(null);
+            this.turned = true; // the stick has to rest before it turns
+            return;
+        }
+        if (Math.abs(x) < 0.4 && Math.abs(y) < 0.4) this.turned = false;
+        else if (this.turned) return;
+        else if (y < -0.7 && Math.abs(y) > Math.abs(x)) this.aim = source.handedness;
+        else if (Math.abs(x) > 0.7) {
+            this.turned = true;
+            this.turn(Math.sign(x) * TURN);
+        }
+    }
+
+    // About the head, so one stays where one stands.
+    turn(angle) {
+        const q = this.xr.camera.rotationQuaternion;
+        Quaternion.RotationAxis(Vector3.Up(), angle).multiplyToRef(q, q);
+        q.normalize();
+    }
+
+    jumpTo({ x, z }) {
+        const at = this.xr.camera.position;
+        at.x = x;
+        at.z = z;
+    }
+
+    // The path of something thrown from the hand, up to the floor or the first solid thing.
+    throwArc({ position: p, orientation: q }) {
+        const at = { x: p.x, y: p.y, z: -p.z };
+        const dir = Vector3.Forward().applyRotationQuaternion(new Quaternion(q.x, q.y, -q.z, -q.w));
+        const v = { x: dir.x * ARC.speed, y: dir.y * ARC.speed, z: dir.z * ARC.speed };
+        const points = [{ ...at }];
+        for (let i = 0; i < 60; i++) {
+            v.y -= ARC.gravity * ARC.step;
+            const length = Math.hypot(v.x, v.y, v.z);
+            const way = { x: v.x / length, y: v.y / length, z: v.z / length };
+            let far = length * ARC.step;
+            const floor = way.y < 0 ? at.y / -way.y : Infinity;
+            const free = this.walker.sight(at, way, Math.min(far, floor));
+            const blocked = free < Math.min(far, floor) - 1e-6;
+            far = free;
+            at.x += way.x * far;
+            at.y += way.y * far;
+            at.z += way.z * far;
+            points.push({ ...at });
+            if (blocked) return { points, good: false };
+            if (floor <= length * ARC.step) return { points, good: this.canStand(at.x, at.z) };
+        }
+        return { points, good: false };
+    }
+
+    canStand(x, z) {
+        return this.plan.rooms.some((r) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) && this.walker.free(x, z);
+    }
+
+    showArc(path) {
+        this.landing = path?.good ? path.points[path.points.length - 1] : null;
+        this.spot.setEnabled(Boolean(this.landing));
+        if (this.landing) this.spot.position.set(this.landing.x, 0.02, this.landing.z);
+        if (path) this.arcMaterial.emissiveColor = Color3.FromHexString(path.good ? GOOD : BAD);
+        this.arc.forEach((dot, i) => {
+            dot.setEnabled(Boolean(path));
+            if (!path) return;
+            const along = ((i + 1) / this.arc.length) * (path.points.length - 1);
+            const [a, b] = [path.points[Math.floor(along)], path.points[Math.ceil(along)]];
+            const t = along % 1;
+            dot.position.set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+        });
+    }
+
+    dispose() { this.xr.dispose(); }
+}

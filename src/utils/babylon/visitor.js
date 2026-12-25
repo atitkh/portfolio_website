@@ -52,7 +52,7 @@ export class Visitor {
         this.shadow.alphaIndex = 21;
 
         this.camera = new FreeCamera("eyes", Vector3.Zero(), scene);
-        this.camera.minZ = 0.08;
+        this.camera.minZ = 0.04;
         this.camera.maxZ = 400;
         this.camera.layerMask = layerMask;
         this.fit();
@@ -145,6 +145,12 @@ export class Visitor {
     }
 
     pause(yes) { this.paused = yes; if (yes) this.letGo(); }
+
+    // Nothing of the avatar is seen from inside a headset.
+    show(yes) {
+        this.body.setEnabled(yes);
+        this.shadow.setEnabled(yes);
+    }
 
     goTo({ x, z, facing }) {
         this.walker.place(x, z);
