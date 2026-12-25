@@ -260,7 +260,7 @@ export class GalleryRoom {
     room(room) {
         const theme = THEMES[room.key];
         const b = new Proxy({}, { get: (t, k) => t[k] || (t[k] = new Bucket()), ownKeys: (t) => Reflect.ownKeys(t), getOwnPropertyDescriptor: (t, k) => Reflect.getOwnPropertyDescriptor(t, k) });
-        const spots = [...room.slots, ...(room.awards ? this.caseSpots(room.awards) : [])];
+        const spots = [...room.slots, ...(room.awards && room.awards.list.length ? this.caseSpots(room.awards) : [])];
         this.walls(room, theme, b, spots);
         this.floor(room, theme, b, spots);
         this.ceiling(room, theme, b);
@@ -580,8 +580,9 @@ export class GalleryRoom {
             const x = ((i % a.columns) - (a.columns - 1) / 2) * 1.5;
             const y = shelves[Math.floor(i / a.columns)] + 0.03;
             const parts = [];
+            const medal = [1, 2, 3].includes(award.place) ? `place${award.place - 1}` : "brass";
             if (award.place || award.kind === "hackathon") {
-                const metal = b[award.place ? `place${award.place - 1}` : "brass"];
+                const metal = b[medal];
                 b.black.box(0.42, 0.12, 0.42, x, y + 0.06, -0.55, m);
                 metal.lathe([[0, 0.12], [0.17, 0.12], [0.17, 0.16], [0.05, 0.2], [0.04, 0.32], [0.13, 0.4], [0.19, 0.54], [0.2, 0.68], [0.175, 0.68], [0.12, 0.48], [0, 0.44]], x, y, -0.55, 1.2, m);
                 for (const s of [-1, 1]) {

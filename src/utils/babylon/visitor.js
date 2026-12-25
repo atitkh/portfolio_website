@@ -74,6 +74,7 @@ export class Visitor {
     // A phone held upright sees too little to the sides with the usual angle.
     fit() {
         const { clientWidth: w, clientHeight: h } = this.canvas;
+        if (!w || !h) return; // not on screen at the moment
         this.camera.fov = between(0.85 * Math.max(1, (h / w) * 0.95), 0.85, 1.35);
     }
 
@@ -119,6 +120,7 @@ export class Visitor {
         const up = (e) => this.pointers.delete(e.pointerId);
         on(this.canvas, "pointerup", up);
         on(this.canvas, "pointercancel", up);
+        on(this.canvas, "lostpointercapture", up); // else a finger that is gone would count for a pinch
         on(this.canvas, "wheel", (e) => { e.preventDefault(); if (!this.paused) this.zoomBy(between(e.deltaY, -120, 120) * 0.006); }, { passive: false });
         on(this.canvas, "contextmenu", (e) => e.preventDefault());
     }

@@ -108,6 +108,7 @@ class MainScene extends Component {
 
     componentWillUnmount() {
         this.gone = true;
+        clearTimeout(this.jump);
         window.removeEventListener("resize", this.onResize);
         this.visitor?.dispose();
         this.room?.dispose();
@@ -126,8 +127,8 @@ class MainScene extends Component {
         const room = this.plan.rooms.find((r) => r.key === key);
         if (!room) return;
         this.setState({ fade: true });
-        setTimeout(() => {
-            if (this.gone) return;
+        clearTimeout(this.jump); // a second choice replaces the first
+        this.jump = setTimeout(() => {
             this.visitor.goTo(entranceOf(this.plan, room));
             this.setState({ fade: false });
             this.canvasRef.current.focus();
@@ -189,6 +190,7 @@ class MainScene extends Component {
     placeMap() {
         if (!this.mapCamera) return;
         const { clientWidth, clientHeight } = this.canvasRef.current;
+        if (!clientWidth || !clientHeight) return;
         const side = touch() ? 112 : 168;
         const [w, h] = [side / clientWidth, side / clientHeight];
         const [mx, my] = [12 / clientWidth, 12 / clientHeight];

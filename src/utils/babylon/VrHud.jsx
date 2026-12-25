@@ -7,8 +7,9 @@ const REACH = 48; // how far the knob goes, in pixels
 function Joystick({ onStick }) {
     const [knob, setKnob] = useState(null);
     const centre = useRef(null);
+    const finger = useRef(null); // the one that took the stick; others are ignored
     const move = (e) => {
-        if (!centre.current) return;
+        if (e.pointerId !== finger.current) return;
         let [x, y] = [e.clientX - centre.current.x, e.clientY - centre.current.y];
         const d = Math.hypot(x, y);
         if (d > REACH) { x *= REACH / d; y *= REACH / d; }
@@ -16,12 +17,19 @@ function Joystick({ onStick }) {
         onStick(x / REACH, -y / REACH);
     };
     const down = (e) => {
+        if (finger.current !== null) return;
+        finger.current = e.pointerId;
         e.currentTarget.setPointerCapture(e.pointerId);
         const r = e.currentTarget.getBoundingClientRect();
         centre.current = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         move(e);
     };
-    const up = () => { centre.current = null; setKnob(null); onStick(0, 0); };
+    const up = (e) => {
+        if (e.pointerId !== finger.current) return;
+        finger.current = null;
+        setKnob(null);
+        onStick(0, 0);
+    };
     return (
         <div className='vr_stick' role='presentation' onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}>
             <div className='vr_knob' style={knob ? { transform: `translate(${knob.x}px, ${knob.y}px)` } : { transition: 'transform 0.15s' }} />
